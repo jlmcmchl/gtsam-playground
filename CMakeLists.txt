@@ -30,7 +30,7 @@ set(BUILD_SHARED_LIBS OFF)
 
 include(FetchContent)
 
-find_package(OpenCV REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core calib3d)
 
 # Fetch Eigen -- From thirdparty-gtsam
 message("Fetching Eigen")
