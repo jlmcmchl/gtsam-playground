@@ -39,6 +39,11 @@
 #include "config.h"
 #include "gtsam_utils.h"
 
+// Per-step odometry stdevs [rx ry rz tx ty tz]: sigma^2 = floor^2 +
+// k^2 * |motion|, |motion| = the step's rotation angle / translation distance.
+::gtsam::Vector6 OdomSigmas(const LocalizerConfig &config,
+                            const frc::Twist3d &twist);
+
 class OdomListener {
 public:
   explicit OdomListener(LocalizerConfig config);
@@ -48,7 +53,7 @@ public:
 private:
   nt::StructSubscriber<frc::Twist3d> odomSub;
 
-  ::gtsam::SharedNoiseModel odomNoise;
+  LocalizerConfig config;
   ::gtsam::SharedNoiseModel priorNoise;
 
   std::optional<Timestamped<Pose3WithNoise>> newPriorPose;
