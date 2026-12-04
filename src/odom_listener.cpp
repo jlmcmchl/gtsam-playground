@@ -42,9 +42,10 @@ Vector6 OdomSigmas(const LocalizerConfig &config, const frc::Twist3d &twist) {
   Vector6 sigmas;
   for (int i = 0; i < 3; i++) {
     sigmas[i] = std::hypot(config.rotNoise[i],
-                           config.rotNoisePerRadian[i] * angle);
-    sigmas[i + 3] = std::hypot(config.transNoise[i],
-                               config.transNoisePerMeter[i] * dist);
+                           config.rotNoisePerSqrtRadian[i] * std::sqrt(angle));
+    sigmas[i + 3] =
+        std::hypot(config.transNoise[i],
+                   config.transNoisePerSqrtMeter[i] * std::sqrt(dist));
   }
   return sigmas;
 }

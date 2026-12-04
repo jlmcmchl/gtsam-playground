@@ -57,7 +57,9 @@ In order for the data transfer to work properly, start advantagescope, then sim,
 
 As of right now, these are our publishers/subscribers. The NT4-provided set timestamp is used for latency compensation. The list of camera names is configured by changing the config JSON. If no arguemnts are provided, the config is pulled from the file `test/resources/simulator.json`. If one argument is provided to gtsam-node, then that arguemnt is used as the path instead. The JSON example below shows two cameras with given tag corner pixel standard deviations, plus global odometry standard deviations on rotation and translation.
 
-`rotNoise` / `transNoise` are the per-step stdev floor (rad, m) for each odometry twist, in order [x y z]. The optional `rotNoisePerRadian` (rad of stdev per rad rotated) and `transNoisePerMeter` (m of stdev per m traveled) make the noise grow with the motion in that step: `sigma = sqrt(floor^2 + (k * |motion|)^2)`, where |motion| is the twist's rotation angle or translation distance. They default to 0 (fixed per-step noise). Reasonable starting points are 0.02-0.05 per meter and 0.01-0.02 per radian.
+`rotNoise` / `transNoise` are the per-step stdev floor (rad, m) for each odometry twist, in order [x y z]. Because it is per step, the floor alone accumulates `floor * sqrt(steps)`: at 50 Hz, 4 mm per step is about 28 mm of drift per second even when stationary, so keep it small.
+
+The optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter` make odometry a random walk in distance traveled: each step adds `k^2 * |motion|` of variance, where |motion| is the twist's rotation angle or translation distance, so `sigma^2 = floor^2 + k^2 * |motion|`. `k` is the stdev accumulated over 1 rad / 1 m of motion, independent of loop rate; over `d` meters it grows as `k * sqrt(d)`. They default to 0 (fixed per-step noise). As a starting point, `transNoisePerSqrtMeter` of 0.02 (2 cm after 1 m, 6 cm after 9 m) and `rotNoisePerSqrtRadian` of 0.005 with a gyro; tune from logs.
 
 A [reference implementation from robot code](https://github.com/PhotonVision/champs_2024/blob/gtsam-testing/sim_projects/apriltag_yaw_only/src/main/java/frc/robot/GtsamInterface.java) is also available.
 
@@ -75,10 +77,10 @@ A [reference implementation from robot code](https://github.com/PhotonVision/cha
             "pixelNoise": 12
         }
     ],
-    "rotNoise": [ 0.087263889, 0.087263889, 0.087263889 ],
+    "rotNoise": [ 0.0017, 0.0017, 0.0017 ],
     "transNoise": [ 0.001, 0.001, 0.001 ],
-    "rotNoisePerRadian": [ 0.02, 0.02, 0.02 ],
-    "transNoisePerMeter": [ 0.03, 0.03, 0.03 ]
+    "rotNoisePerSqrtRadian": [ 0.005, 0.005, 0.005 ],
+    "transNoisePerSqrtMeter": [ 0.02, 0.02, 0.02 ]
 }
 
 ```

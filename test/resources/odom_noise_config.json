@@ -21,12 +21,12 @@
         0.004,
         0.004
     ],
-    "rotNoisePerRadian": [
-        0.02,
-        0.02,
+    "rotNoisePerSqrtRadian": [
+        0.005,
+        0.005,
         0.02
     ],
-    "transNoisePerMeter": [
+    "transNoisePerSqrtMeter": [
         0.03,
         0.03,
         0.03

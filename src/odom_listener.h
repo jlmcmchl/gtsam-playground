@@ -39,8 +39,8 @@
 #include "config.h"
 #include "gtsam_utils.h"
 
-// Per-step odometry stdevs [rx ry rz tx ty tz]: constant floor from config,
-// growing with the step's rotation angle / translation distance.
+// Per-step odometry stdevs [rx ry rz tx ty tz]: sigma^2 = floor^2 +
+// k^2 * |motion|, |motion| = the step's rotation angle / translation distance.
 ::gtsam::Vector6 OdomSigmas(const LocalizerConfig &config,
                             const frc::Twist3d &twist);
 

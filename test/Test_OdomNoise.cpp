@@ -22,9 +22,14 @@
  * SOFTWARE.
  */
 
-#include <gtest/gtest.h>
-
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include <frc/geometry/struct/Twist3dStruct.h>
+#include <gtest/gtest.h>
+#include <networktables/NetworkTableInstance.h>
 
 #include "config.h"
 #include "odom_listener.h"
@@ -36,6 +41,13 @@ static LocalizerConfig FloorOnly() {
   LocalizerConfig c;
   c.rotNoise = {0.01, 0.02, 0.03};
   c.transNoise = {0.004, 0.005, 0.006};
+  return c;
+}
+
+static LocalizerConfig WithCoeffs() {
+  auto c = FloorOnly();
+  c.rotNoisePerSqrtRadian = {0.01, 0.02, 0.03};
+  c.transNoisePerSqrtMeter = {0.03, 0.04, 0.05};
   return c;
 }
 
@@ -52,45 +64,133 @@ static void ExpectFloor(const LocalizerConfig &c, const gtsam::Vector6 &s) {
   }
 }
 
+// Variance a step adds on top of the floor, per component
+static gtsam::Vector6 ExcessVariance(const LocalizerConfig &c,
+                                     const gtsam::Vector6 &s) {
+  gtsam::Vector6 v;
+  for (int i = 0; i < 3; i++) {
+    v[i] = s[i] * s[i] - c.rotNoise[i] * c.rotNoise[i];
+    v[i + 3] = s[i + 3] * s[i + 3] - c.transNoise[i] * c.transNoise[i];
+  }
+  return v;
+}
+
 TEST(OdomNoiseTest, ZeroCoefficientsGiveFloor) {
   auto c = FloorOnly();
   ExpectFloor(c, OdomSigmas(c, Twist(0.08, -0.03, 0, 0.01, 0, 0.2)));
 }
 
 TEST(OdomNoiseTest, StationaryGivesFloor) {
-  auto c = FloorOnly();
-  c.rotNoisePerRadian = {0.02, 0.02, 0.02};
-  c.transNoisePerMeter = {0.05, 0.05, 0.05};
+  auto c = WithCoeffs();
   ExpectFloor(c, OdomSigmas(c, Twist(0, 0, 0, 0, 0, 0)));
 }
 
-TEST(OdomNoiseTest, GrowsWithMotion) {
-  auto c = FloorOnly();
-  c.rotNoisePerRadian = {0.01, 0.02, 0.03};
-  c.transNoisePerMeter = {0.03, 0.04, 0.05};
-  // 3-4-0 translation -> 5 m; 0-0.6-0.8 rotation -> 1 rad
-  auto s = OdomSigmas(c, Twist(3, 4, 0, 0, 0.6, 0.8));
+// sigma^2 = floor^2 + k^2 * |motion|. Non-unit motion so a wrong power of
+// |motion| changes the answer.
+TEST(OdomNoiseTest, VarianceGrowsLinearlyWithMotion) {
+  auto c = WithCoeffs();
+  // 0.3-0.4-0 translation -> 0.5 m; 0-0.15-0.2 rotation -> 0.25 rad
+  auto v = ExcessVariance(c, OdomSigmas(c, Twist(0.3, 0.4, 0, 0, 0.15, 0.2)));
   for (int i = 0; i < 3; i++) {
-    EXPECT_DOUBLE_EQ(s[i], std::hypot(c.rotNoise[i], c.rotNoisePerRadian[i]));
-    EXPECT_DOUBLE_EQ(s[i + 3],
-                     std::hypot(c.transNoise[i], c.transNoisePerMeter[i] * 5));
+    const double kr = c.rotNoisePerSqrtRadian[i];
+    const double kt = c.transNoisePerSqrtMeter[i];
+    EXPECT_NEAR(v[i], kr * kr * 0.25, 1e-15);
+    EXPECT_NEAR(v[i + 3], kt * kt * 0.5, 1e-15);
   }
-  // more motion -> strictly more noise; translation doesn't leak into rotation
-  auto big = OdomSigmas(c, Twist(6, 8, 0, 0, 0.6, 0.8));
+}
+
+// The point of the model: noise added over a path doesn't depend on how many
+// odometry updates it was split into (i.e. on loop rate).
+TEST(OdomNoiseTest, AccumulatedNoiseIndependentOfLoopRate) {
+  auto c = WithCoeffs();
+  const auto whole = ExcessVariance(c, OdomSigmas(c, Twist(2, 1, 0, 0, 0, 1.5)));
+  for (int n : {5, 50, 250}) {
+    gtsam::Vector6 sum = gtsam::Vector6::Zero();
+    for (int k = 0; k < n; k++) {
+      sum += ExcessVariance(
+          c, OdomSigmas(c, Twist(2.0 / n, 1.0 / n, 0, 0, 0, 1.5 / n)));
+    }
+    for (int i = 0; i < 6; i++) {
+      EXPECT_NEAR(sum[i], whole[i], 1e-12) << "n=" << n << " i=" << i;
+    }
+  }
+}
+
+TEST(OdomNoiseTest, RotationAndTranslationIndependent) {
+  auto c = WithCoeffs();
+  auto base = OdomSigmas(c, Twist(0.1, 0, 0, 0, 0, 0.1));
+  auto moreTrans = OdomSigmas(c, Twist(0.4, 0, 0, 0, 0, 0.1));
+  auto moreRot = OdomSigmas(c, Twist(0.1, 0, 0, 0, 0, 0.4));
   for (int i = 0; i < 3; i++) {
-    EXPECT_DOUBLE_EQ(big[i], s[i]);
-    EXPECT_GT(big[i + 3], s[i + 3]);
+    EXPECT_DOUBLE_EQ(moreTrans[i], base[i]);
+    EXPECT_GT(moreTrans[i + 3], base[i + 3]);
+    EXPECT_GT(moreRot[i], base[i]);
+    EXPECT_DOUBLE_EQ(moreRot[i + 3], base[i + 3]);
   }
+}
+
+// The listener must attach the motion-dependent noise to each observation,
+// not a shared fixed one. Uses NT locally (no server needed).
+TEST(OdomNoiseTest, ListenerUsesPerTwistNoise) {
+  auto c = WithCoeffs();
+  c.rootTableName = "/odom_noise_test";
+  OdomListener listener{c};
+  auto pub = nt::NetworkTableInstance::GetDefault()
+                 .GetStructTopic<frc::Twist3d>(c.rootTableName +
+                                               "/input/odom_twist")
+                 .Publish({.sendAll = true, .keepDuplicates = true});
+  const auto still = Twist(0, 0, 0, 0, 0, 0);
+  const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
+  pub.Set(still, 1000);
+  pub.Set(moving, 2000);
+
+  auto obs = listener.Update();
+  ASSERT_EQ(obs.size(), 2u);
+  const auto sigmas = [](const OdometryObservation &o) {
+    auto d = std::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(
+        o.odometryNoise);
+    EXPECT_TRUE(d);
+    return d ? gtsam::Vector6(d->sigmas()) : gtsam::Vector6::Zero();
+  };
+  EXPECT_TRUE(gtsam::assert_equal(OdomSigmas(c, still), sigmas(obs[0])));
+  EXPECT_TRUE(gtsam::assert_equal(OdomSigmas(c, moving), sigmas(obs[1])));
+  EXPECT_NEAR(obs[1].poseDelta.x(), 0.08, 1e-3);
+}
+
+// Writes a config with `extra` spliced into a known-good one
+static std::string ConfigWith(const std::string &name,
+                              const std::string &extra) {
+  auto path = std::filesystem::temp_directory_path() / name;
+  std::ofstream f{path};
+  f << R"({"rootTableName": "/t", "ntServerURI": "localhost", "cameras": [],
+           "rotNoise": [0.01, 0.01, 0.01], "transNoise": [0.004, 0.004, 0.004])"
+    << extra << "}";
+  return path.string();
 }
 
 TEST(OdomNoiseTest, ConfigParsesOptionalFields) {
   auto old = ParseConfig("test/resources/good_config.json");
   for (int i = 0; i < 3; i++) {
-    EXPECT_EQ(old.rotNoisePerRadian[i], 0);
-    EXPECT_EQ(old.transNoisePerMeter[i], 0);
+    EXPECT_EQ(old.rotNoisePerSqrtRadian[i], 0);
+    EXPECT_EQ(old.transNoisePerSqrtMeter[i], 0);
   }
 
   auto c = ParseConfig("test/resources/odom_noise_config.json");
-  EXPECT_DOUBLE_EQ(c.rotNoisePerRadian[2], 0.02);
-  EXPECT_DOUBLE_EQ(c.transNoisePerMeter[0], 0.03);
+  EXPECT_DOUBLE_EQ(c.rotNoisePerSqrtRadian[0], 0.005);
+  EXPECT_DOUBLE_EQ(c.rotNoisePerSqrtRadian[2], 0.02);
+  EXPECT_DOUBLE_EQ(c.transNoisePerSqrtMeter[1], 0.03);
+}
+
+TEST(OdomNoiseTest, ConfigRejectsBadCoefficients) {
+  EXPECT_NO_THROW(ParseConfig(
+      ConfigWith("ok.json", R"(, "transNoisePerSqrtMeter": [0, 0.02, 0.1])")));
+  for (const char *bad : {
+           R"(, "transNoisePerSqrtMeter": [0.02, 0.02, 0.02, 0.02])",
+           R"(, "transNoisePerSqrtMeter": [0.02, 0.02])",
+           R"(, "transNoisePerSqrtMeter": 0.02)",
+           R"(, "rotNoisePerSqrtRadian": [0.01, -0.01, 0.01])",
+       }) {
+    EXPECT_THROW(ParseConfig(ConfigWith("bad.json", bad)), std::runtime_error)
+        << bad;
+  }
 }

@@ -164,5 +164,5 @@ target_include_directories(localizer_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 include(GoogleTest)
 if(NOT CMAKE_CROSSCOMPILING)
-  gtest_discover_tests(localizer_test)
+  gtest_discover_tests(localizer_test WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 endif()

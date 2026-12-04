@@ -33,11 +33,31 @@
 #include <wpi/json.h>
 
 void LocalizerConfig::print(std::string_view prefix) {
-  fmt::println("{} root={}, rot={}, trans={}, rotPerRad={}, transPerM={}, "
+  fmt::println("{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
                "cameras=[{}]",
                prefix, rootTableName, fmt::join(rotNoise, ", "),
-               fmt::join(transNoise, ", "), fmt::join(rotNoisePerRadian, ", "),
-               fmt::join(transNoisePerMeter, ", "), fmt::join(cameras, ", "));
+               fmt::join(transNoise, ", "), fmt::join(rotNoisePerSqrtRadian, ", "),
+               fmt::join(transNoisePerSqrtMeter, ", "), fmt::join(cameras, ", "));
+}
+
+// Optional [x y z] array of non-negative coefficients; absent leaves zeros.
+static void ParseOptionalCoeffs(const wpi::json &json, const char *key,
+                                std::array<double, 3> &out) {
+  if (!json.contains(key)) {
+    return;
+  }
+  const auto &v = json.at(key);
+  if (!v.is_array() || v.size() != 3) {
+    throw std::runtime_error(
+        fmt::format("Config: {} must be an array of 3 numbers", key));
+  }
+  for (size_t i = 0; i < 3; i++) {
+    out[i] = v.at(i).get<double>();
+    if (!(out[i] >= 0)) {
+      throw std::runtime_error(
+          fmt::format("Config: {} must be non-negative", key));
+    }
+  }
 }
 
 LocalizerConfig ParseConfig(std::string_view path) {
@@ -55,14 +75,10 @@ LocalizerConfig ParseConfig(std::string_view path) {
       .rotNoise = json.at("rotNoise").get<std::array<double, 3>>(),
       .transNoise = json.at("transNoise").get<std::array<double, 3>>(),
       .cameras = json.at("cameras").get<std::vector<CameraConfig>>()};
-  if (json.contains("rotNoisePerRadian")) {
-    config.rotNoisePerRadian =
-        json.at("rotNoisePerRadian").get<std::array<double, 3>>();
-  }
-  if (json.contains("transNoisePerMeter")) {
-    config.transNoisePerMeter =
-        json.at("transNoisePerMeter").get<std::array<double, 3>>();
-  }
+  ParseOptionalCoeffs(json, "rotNoisePerSqrtRadian",
+                      config.rotNoisePerSqrtRadian);
+  ParseOptionalCoeffs(json, "transNoisePerSqrtMeter",
+                      config.transNoisePerSqrtMeter);
   return config;
 }
 
