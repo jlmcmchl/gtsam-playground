@@ -24,6 +24,8 @@
 
 #include "odom_listener.h"
 
+#include <cmath>
+
 #include <networktables/NetworkTableInstance.h>
 
 #include "gtsam_utils.h"
@@ -31,10 +33,20 @@
 using std::vector;
 using namespace gtsam;
 
-static Vector6 makeOdomNoise(const LocalizerConfig &config) {
-  return Vector6{config.rotNoise[0],   config.rotNoise[1],
-                 config.rotNoise[2],   config.transNoise[0],
-                 config.transNoise[1], config.transNoise[2]};
+Vector6 OdomSigmas(const LocalizerConfig &config, const frc::Twist3d &twist) {
+  const double angle =
+      std::hypot(twist.rx.to<double>(), twist.ry.to<double>(),
+                 twist.rz.to<double>());
+  const double dist = std::hypot(twist.dx.to<double>(), twist.dy.to<double>(),
+                                 twist.dz.to<double>());
+  Vector6 sigmas;
+  for (int i = 0; i < 3; i++) {
+    sigmas[i] = std::hypot(config.rotNoise[i],
+                           config.rotNoisePerRadian[i] * angle);
+    sigmas[i + 3] = std::hypot(config.transNoise[i],
+                               config.transNoisePerMeter[i] * dist);
+  }
+  return sigmas;
 }
 
 OdomListener::OdomListener(LocalizerConfig config)
@@ -47,9 +59,7 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
-      odomNoise(noiseModel::Diagonal::Sigmas(
-          // Odoometry factor stdev: rad,rad,rad,m, m, m
-          makeOdomNoise(config))),
+      config(config),
       priorNoise(noiseModel::Diagonal::Sigmas(
           // initial guess stdev: rad,rad,rad,m, m, m
           (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
@@ -69,7 +79,8 @@ std::vector<OdometryObservation> OdomListener::Update() {
         twist.dz.to<double>();
     Pose3 odomPoseDelta = Pose3::Expmap(eigenTwist);
 
-    ret.emplace_back(o.time, odomPoseDelta, odomNoise);
+    ret.emplace_back(o.time, odomPoseDelta,
+                     noiseModel::Diagonal::Sigmas(OdomSigmas(config, twist)));
   }
 
   return ret;

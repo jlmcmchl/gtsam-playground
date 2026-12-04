@@ -153,6 +153,7 @@ add_executable(
   localizer_test
   test/Test_Localizer.cpp
   test/Test_Config.cpp
+  test/Test_OdomNoise.cpp
 )
 
 target_link_libraries(

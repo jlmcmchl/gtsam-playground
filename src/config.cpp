@@ -33,9 +33,11 @@
 #include <wpi/json.h>
 
 void LocalizerConfig::print(std::string_view prefix) {
-  fmt::println("{} root={}, rot={}, trans={}, cameras=[{}]", prefix,
-               rootTableName, fmt::join(rotNoise, ", "),
-               fmt::join(transNoise, ", "), fmt::join(cameras, ", "));
+  fmt::println("{} root={}, rot={}, trans={}, rotPerRad={}, transPerM={}, "
+               "cameras=[{}]",
+               prefix, rootTableName, fmt::join(rotNoise, ", "),
+               fmt::join(transNoise, ", "), fmt::join(rotNoisePerRadian, ", "),
+               fmt::join(transNoisePerMeter, ", "), fmt::join(cameras, ", "));
 }
 
 LocalizerConfig ParseConfig(std::string_view path) {
@@ -47,12 +49,21 @@ LocalizerConfig ParseConfig(std::string_view path) {
 
   wpi::json json = wpi::json::parse(fileBuffer.value()->GetCharBuffer());
 
-  return LocalizerConfig{
+  LocalizerConfig config{
       .rootTableName = json.at("rootTableName").get<std::string>(),
       .ntServerURI = json.at("ntServerURI").get<std::string>(),
       .rotNoise = json.at("rotNoise").get<std::array<double, 3>>(),
       .transNoise = json.at("transNoise").get<std::array<double, 3>>(),
       .cameras = json.at("cameras").get<std::vector<CameraConfig>>()};
+  if (json.contains("rotNoisePerRadian")) {
+    config.rotNoisePerRadian =
+        json.at("rotNoisePerRadian").get<std::array<double, 3>>();
+  }
+  if (json.contains("transNoisePerMeter")) {
+    config.transNoisePerMeter =
+        json.at("transNoisePerMeter").get<std::array<double, 3>>();
+  }
+  return config;
 }
 
 void from_json(const wpi::json &json, CameraConfig &config) {

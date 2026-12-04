@@ -47,6 +47,10 @@ struct LocalizerConfig {
   // odometry noise factors
   std::array<double, 3> rotNoise;
   std::array<double, 3> transNoise;
+  // optional growth with motion, per step: sigma = sqrt(floor^2 + (k*|motion|)^2)
+  // rad of stdev per rad rotated, m of stdev per m traveled. 0 = fixed noise.
+  std::array<double, 3> rotNoisePerRadian{};
+  std::array<double, 3> transNoisePerMeter{};
 
   // cameras
   std::vector<CameraConfig> cameras;
