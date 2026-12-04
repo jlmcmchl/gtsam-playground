@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include "TagModel.h"
 #include "localizer.h"
 
 using namespace gtsam;
@@ -113,4 +114,74 @@ TEST(LocalizerTest, LatencyCompensate) {
   localizer.Optimize();
   pose = localizer.GetLatestWorldToBody();
   localizer.Print();
+}
+
+// Vision frames land between odometry states. Pixels are generated exactly
+// from the true pose at the frame time, so a localizer that interpolates
+// between odometry states sees zero residual and stays on truth, while one
+// that snaps the frame to the nearest state gets biased by centimeters.
+TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
+  using symbol_shorthand::X;
+
+  // camera looks along body +x (see LatencyCompensate)
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(0.1), Vector3::Constant(0.3);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.01), Vector3::Constant(0.05);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  // 4 m/s along +x, toward tag 10 on the 2025 red reef (faces -x)
+  const Pose3 start{Rot3(), Point3{7, 3.9, 0}};
+  const double vel = 4.0 / 1e6; // m/us
+  auto truth = [&](uint64_t t) {
+    return start.compose(Pose3{Rot3(), Point3{vel * t, 0, 0}});
+  };
+  const Pose3 step{Rot3(), Point3{vel * 100'000, 0, 0}};
+
+  auto observe = [&](uint64_t t) {
+    PinholeCamera<Cal3_S2> camera(truth(t).compose(bodyPcamera), K);
+    const auto worldPcorners = TagModel::WorldToCorners(10).value();
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners) {
+      // throws CheiralityException if the tag is behind the camera
+      corners.push_back(camera.project(c));
+    }
+    return CameraVisionObservation{t,        10, corners,   Cal3_S2_(K),
+                                   bodyPcamera, pixelNoise};
+  };
+
+  Localizer localizer;
+  localizer.Reset(start, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  for (uint64_t t = 100'000; t <= 400'000; t += 100'000)
+    localizer.AddOdometry({t, step, odomNoise});
+  localizer.Optimize();
+
+  // bracketed by two states already in the smoother
+  ASSERT_TRUE(localizer.AddTagObservation(observe(140'000)));
+  localizer.AddOdometry({500'000, step, odomNoise});
+  // between the newest smoother state and a pending one
+  ASSERT_TRUE(localizer.AddTagObservation(observe(440'000)));
+  localizer.AddOdometry({600'000, step, odomNoise});
+  // bracketed by two pending states
+  ASSERT_TRUE(localizer.AddTagObservation(observe(540'000)));
+  // exact hit on a state
+  ASSERT_TRUE(localizer.AddTagObservation(observe(300'000)));
+  localizer.Optimize();
+
+  const auto history = localizer.GetPoseHistory();
+  ASSERT_EQ(history.size(), 7u);
+  for (size_t i = 0; i < history.size(); i++) {
+    const Pose3 est = Pose3dToGtsamPose3(history[i]);
+    const Pose3 expected = truth(i * 100'000);
+    EXPECT_LT((est.translation() - expected.translation()).norm(), 1e-3)
+        << "state " << i;
+    EXPECT_LT(Rot3::Logmap(est.rotation().between(expected.rotation())).norm(),
+              1e-3)
+        << "state " << i;
+  }
 }
