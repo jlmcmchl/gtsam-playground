@@ -24,6 +24,9 @@
 
 #include "camera_listener.h"
 
+#include <format>
+#include <print>
+
 #include <wpi/nt/NetworkTable.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 
