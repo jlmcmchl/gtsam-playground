@@ -31,25 +31,17 @@ using namespace gtsam;
 using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
+// States older than this (timestamps are us) are marginalized out; frames
+// older than the window are dropped.
+// ponytail: fixed; make it config if a robot needs a longer vision delay.
+constexpr double kSmootherLagUs = 5e6;
 
 Localizer::Localizer() {
   ISAM2Params parameters;
-  // parameters.relinearizeThreshold = 0.01;
-  // parameters.relinearizeSkip = 1;
-  // parameters.cacheLinearizedFactors = false;
-  // parameters.enableDetailedResults = true;
   parameters.findUnusedFactorSlots = true;
   parameters.print();
 
-  // TODO: make sure that timestamps in units of uS doesn't cause numerical
-  // precision issues
-  double lag = 5 * 1e6;
-  // double lag = 2;
-  smootherISAM2 = IncrementalFixedLagSmoother(lag, parameters);
-
-  // // And make sure to call optimize first to get values
-  // TODO i killed maybe needed, idk
-  // Optimize();
+  smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
 }
 
 void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
@@ -211,26 +203,6 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 }
 
 void Localizer::Optimize() {
-  // fmt::println("Adding {} factors!", graph.size());
-  // graph.print("New factors: ");
-  // currentEstimate.print("New estimates: ");
-
-  // {
-  //   // Cull old vision measurements. Our times are ordered by key, which
-  //   // just so happens to be X(timestamp, us)
-  //   auto MAX_AGE = 30 * 1'000'000;
-  //   auto min_time = currStateIdx - MAX_AGE;
-  //   auto min_time_it = keyToTimestamp.lower_bound(min_time);
-
-  //   // Prepare to remove all our culled factors
-  //   for (auto it = keyToTimestamp.begin(); *it < *min_time_it; it++) {
-  //     factorsToRemove.push_back(it->first);
-  //     fmt::println("removing {}, {}", it->first, it->second);
-  //   }
-  //   // And cull them from our map
-  //   keyToTimestamp.erase(keyToTimestamp.begin(), min_time_it);
-  // }
-
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
 
   // reset the graph; isam wants to be fed factors to be -added-
@@ -264,32 +236,22 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   // Plot all history, so grab the whole estimate
   Values result = smootherISAM2.calculateEstimate();
 
-  // 5 seconds of history
-  auto start = currStateIdx - (5 * 1e6);
+  auto start = currStateIdx - kSmootherLagUs;
 
   std::vector<wpi::math::Pose3d> ret;
   ret.reserve(1000);
-  // int i = -1;
 
   for (const Values::ConstKeyValuePair &estPair : result) {
     if (estPair.key < start)
       continue;
 
-    // i++;
-    // if (i % 4 != 0) // we currently have 250 states, lets reduce it to ~62
-    //   continue;
     Pose3 est = estPair.value.cast<Pose3>();
-
-    // auto rot = est.rotation().toQuaternion();
-    // vector<double> poseEst{est.x(), est.y(), est.z(), rot.w(),
-    //                             rot.x(), rot.y(), rot.z()};
 
     ret.emplace_back(wpi::math::Translation3d{wpi::units::meter_t{est.x()},
                                               wpi::units::meter_t{est.y()},
                                               wpi::units::meter_t{est.z()}},
                      wpi::math::Rotation3d{est.rotation().matrix()});
   }
-  // fmt::println("i={}", i);
 
   return ret;
 }
