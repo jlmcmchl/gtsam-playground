@@ -78,6 +78,18 @@ public:
     bool readyToOptimize = true;
     bool hadIssue = false;
 
+    // don't need to wait on this because there's a hardcoded default in TagModel
+    if (const auto layout = configListener.NewTagLayout()) {
+      fmt::println("Got new tag layout");
+
+      TagModel::SetLayout(*layout);
+
+      // Reset initial guess tracking since we got a new layout and our factors
+      // are technically now wrong. Handled before the prior so a prior that
+      // arrives in the same update (e.g. both cached values on connect) is kept.
+      gotInitialGuess = false;
+    }
+
     if (const auto prior = configListener.NewPosePrior()) {
       // if(!gotInitialGuess) {
       fmt::println("Got prior");
@@ -88,17 +100,6 @@ public:
       gotInitialGuess = true;
       tooNewCameraObservations.clear();
       // }
-    }
-
-    // don't need to wait on this because there's a hardcoded default in TagModel
-    if (const auto layout = configListener.NewTagLayout()) {
-      fmt::println("Got new tag layout");
-
-      TagModel::SetLayout(*layout);
-
-      // Reset initial guess tracking since we got a new layout and our factors
-      // are technically now wrong
-      gotInitialGuess = false;
     }
 
     readyToOptimize &= gotInitialGuess;
