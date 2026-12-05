@@ -97,8 +97,9 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   wTb_latest = wTb_latest.transformPoseFrom(poseDelta);
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
-  } catch (const std::exception& e) {
-    fmt::println("Error inserting new state. Key: {}, Time: {}, Error: {}", newStateIdx, timeUs, e.what());
+  } catch (const std::exception &e) {
+    fmt::println("Error inserting new state. Key: {}, Time: {}, Error: {}",
+                 newStateIdx, timeUs, e.what());
   }
 
   newTimestamps[newStateIdx] = timeUs;
@@ -202,9 +203,9 @@ void Localizer::Optimize() {
   // graph.print("New factors: ");
   // currentEstimate.print("New estimates: ");
 
-
   // {
-  //   // Cull old vision measurements. Our times are ordered by key, which just so happens to be X(timestamp, us)
+  //   // Cull old vision measurements. Our times are ordered by key, which
+  //   // just so happens to be X(timestamp, us)
   //   auto MAX_AGE = 30 * 1'000'000;
   //   auto min_time = currStateIdx - MAX_AGE;
   //   auto min_time_it = keyToTimestamp.lower_bound(min_time);
@@ -229,8 +230,9 @@ void Localizer::Optimize() {
   // Drop odometry deltas for states the smoother has marginalized out
   const auto &isamTimestamps = smootherISAM2.timestamps();
   if (!isamTimestamps.empty())
-    odomDeltaInto.erase(odomDeltaInto.begin(),
-                        odomDeltaInto.lower_bound(isamTimestamps.begin()->first));
+    odomDeltaInto.erase(
+        odomDeltaInto.begin(),
+        odomDeltaInto.lower_bound(isamTimestamps.begin()->first));
 
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors

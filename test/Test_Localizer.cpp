@@ -158,8 +158,8 @@ TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
       // throws CheiralityException if the tag is behind the camera
       corners.push_back(camera.project(c));
     }
-    return CameraVisionObservation{t,        10, corners,   Cal3_S2_(K),
-                                   bodyPcamera, pixelNoise};
+    return CameraVisionObservation{t,           10,          corners,
+                                   Cal3_S2_(K), bodyPcamera, pixelNoise};
   };
 
   // 1.4 cm off from where the robot really starts. Kept small: from larger
