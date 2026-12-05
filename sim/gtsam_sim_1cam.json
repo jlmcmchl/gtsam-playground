@@ -1,0 +1,9 @@
+{
+  "rootTableName": "/gtsam_meme",
+  "ntServerURI": "localhost",
+  "cameras": [
+    { "subtableName": "front", "pixelNoise": 10 }
+  ],
+  "rotNoise": [ 0.0087263889, 0.0087263889, 0.0087263889 ],
+  "transNoise": [ 0.004, 0.004, 0.004 ]
+}

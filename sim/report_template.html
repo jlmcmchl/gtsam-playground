@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Odometry noise sim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Tokens. The field is a physical carpet, so it keeps its own dark palette in both page themes. */
+.viz-root {
+  color-scheme: light;
+  --paper: #f3f5f4;
+  --paper-2: #e6ebe8;
+  --rule: #cdd5d1;
+  --ink: #1f2a33;
+  --ink-2: #56636c;
+  --grid: #dde3e0;
+  --s-odom_only: #6a4ce2;
+  --s-wpilib_est: #f47230;
+  --s-gtsam: #00b894;
+  --s-gtsam_base: #7a8893;
+  --carpet: #2c3a33;
+  --carpet-2: #34443c;
+  --tape: #cfd8d3;
+  --tape-2: #7f9188;
+  --truth: #f1f4f2;
+  --f-odom_only: #9887ef;
+  --f-wpilib_est: #e76624;
+  --f-gtsam: #00a888;
+  --f-gtsam_base: #aab5bd;
+  --alliance-red: #c8494a;
+  --alliance-blue: #3f78c9;
+  --sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --num: "Barlow Semi Condensed", "Barlow", ui-sans-serif, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --paper: #1d2329; --paper-2: #262e35; --rule: #39434b; --ink: #e3e8ec; --ink-2: #9aa6ae; --grid: #2c353d;
+    --s-odom_only: #9887ef; --s-wpilib_est: #e76624; --s-gtsam: #00a888; --s-gtsam_base: #93a0aa;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --paper: #1d2329; --paper-2: #262e35; --rule: #39434b; --ink: #e3e8ec; --ink-2: #9aa6ae; --grid: #2c353d;
+  --s-odom_only: #9887ef; --s-wpilib_est: #e76624; --s-gtsam: #00a888; --s-gtsam_base: #93a0aa;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.viz-root { background: var(--paper); color: var(--ink); font: 400 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+main { max-width: 1240px; margin: 0 auto; padding: 40px 32px 96px; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
+
+/* Masthead */
+.mast { display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; }
+h1 { font: 700 40px/1.05 var(--sans); letter-spacing: -0.015em; margin: 0; }
+.lede { max-width: 68ch; color: var(--ink-2); margin: 12px 0 0; }
+.lede b { color: var(--ink); font-weight: 600; }
+
+/* Segmented controls */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--paper-2); border-radius: 7px; }
+.seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 5px; cursor: pointer; font-weight: 500; font-size: 15px; color: var(--ink-2); }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule); }
+.theme { flex: none; }
+
+/* Field */
+.field-wrap { margin: 32px -8px 0; position: relative; }
+.field-wrap svg { display: block; width: 100%; height: auto; }
+.f-label { fill: var(--tape-2); font: 500 12px var(--sans); }
+.f-tag { fill: var(--tape); font: 600 10px var(--num); }
+.path { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+@media (prefers-reduced-motion: no-preference) {
+  .path.draw { animation: draw 700ms cubic-bezier(.3,.7,.2,1) both; }
+  @keyframes draw { from { stroke-dashoffset: var(--len); } to { stroke-dashoffset: 0; } }
+}
+
+/* Player */
+.player { display: flex; align-items: center; gap: 14px; margin: 14px 0 0; }
+#play { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--ink); color: var(--paper); cursor: pointer; display: grid; place-items: center; }
+#play svg { width: 18px; height: 18px; fill: currentColor; }
+#play[data-state="play"] .i-pause, #play[data-state="pause"] .i-play { display: none; }
+#scrub { flex: 1; min-width: 120px; height: 24px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+#scrub::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) var(--pct, 0%), var(--paper-2) var(--pct, 0%)); }
+#scrub::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) var(--pct, 0%), var(--paper-2) var(--pct, 0%)); }
+#scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); }
+#scrub::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); }
+#tnow { font: 600 20px var(--num); font-variant-numeric: tabular-nums; min-width: 4.2em; text-align: right; }
+.ro .now { font: 500 15px var(--num); font-variant-numeric: tabular-nums; margin: 6px 0 0; }
+
+/* Run picker */
+.picker { display: grid; grid-template-columns: max-content 1fr; gap: 10px 18px; align-items: center; margin: 20px 0 0; }
+.picker > span { color: var(--ink-2); font-weight: 500; }
+.picker .seg { justify-self: start; }
+
+/* Readout: doubles as the legend and series toggles */
+.readout { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 0 28px; margin: 32px 0 0; }
+.ro { border-top: 3px solid var(--c); padding-top: 10px; }
+.ro.base { border-top-style: dashed; }
+.readout.wide { gap: 0 22px; }
+.readout.wide .ro dl { gap: 0 14px; }
+.readout.wide .ro dt { white-space: nowrap; }
+.readout.wide .ro dd { font-size: 24px; }
+.ro.off { opacity: .45; }
+.ro label { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 17px; cursor: pointer; }
+.ro input { accent-color: var(--c); width: 16px; height: 16px; margin: 0; }
+.ro dl { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 0 22px; margin: 8px 0 0; }
+.ro dt { color: var(--ink-2); font-size: 13px; }
+.ro dd { margin: 0; font: 600 28px/1.15 var(--num); font-variant-numeric: tabular-nums; }
+.ro dd small { font-size: 15px; font-weight: 500; color: var(--ink-2); margin-left: 2px; }
+.ro .desc { color: var(--ink-2); font-size: 14px; margin: 6px 0 0; max-width: 40ch; }
+
+/* Time charts */
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin: 36px 0 0; }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+h2 { font: 700 26px/1.15 var(--sans); letter-spacing: -0.01em; margin: 0; }
+h3 { font: 600 17px/1.3 var(--sans); margin: 0; }
+.sub { color: var(--ink-2); margin: 6px 0 0; max-width: 72ch; font-size: 15px; }
+svg text { fill: var(--ink-2); font: 500 12px var(--num); }
+.chart svg { display: block; width: 100%; height: auto; margin-top: 8px; }
+.hit { fill: transparent; }
+
+/* Matrix */
+.section { margin-top: 80px; padding-top: 28px; border-top: 1px solid var(--rule); }
+.section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+.matrix-scroll { overflow-x: auto; margin-top: 20px; }
+.matrix { display: grid; grid-template-columns: 124px repeat(6, minmax(150px, 1fr)); min-width: 1080px; }
+.matrix .colhead { font-weight: 600; font-size: 15px; padding: 0 8px 8px; line-height: 1.2; }
+.matrix .colhead small { display: block; color: var(--ink-2); font-weight: 400; font-size: 13px; }
+.matrix .rowhead { font-weight: 500; color: var(--ink-2); font-size: 15px; display: flex; align-items: center; border-top: 1px solid var(--grid); }
+.cell { border-top: 1px solid var(--grid); border-left: 1px solid var(--grid); cursor: pointer; position: relative; background: none; border-right: 0; border-bottom: 0; padding: 0; display: block; width: 100%; text-align: left; }
+.cell:hover { background: var(--paper-2); }
+.cell[aria-current="true"] { background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--ink); }
+.cell svg, .axisrow svg { display: block; width: 100%; height: auto; }
+.axisrow { border-left: 1px solid var(--grid); }
+details { margin-top: 20px; }
+summary { cursor: pointer; color: var(--ink-2); font-weight: 500; }
+table.data { border-collapse: collapse; font: 500 14px var(--num); font-variant-numeric: tabular-nums; margin-top: 10px; }
+table.data th, table.data td { border-bottom: 1px solid var(--grid); padding: 4px 12px 4px 0; text-align: right; }
+table.data th { font-family: var(--sans); font-weight: 600; color: var(--ink-2); }
+table.data th:nth-child(-n+2), table.data td:nth-child(-n+2) { text-align: left; }
+
+#tip { position: fixed; pointer-events: none; z-index: 10; display: none; background: var(--paper); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 8px; padding: 9px 11px; font-size: 14px; box-shadow: 0 6px 20px rgba(20, 30, 25, .18); white-space: nowrap; }
+#tip table { border-collapse: collapse; margin-top: 4px; font: 500 14px var(--num); font-variant-numeric: tabular-nums; }
+#tip td { padding: 1px 10px 1px 0; } #tip td.v { text-align: right; }
+#tip i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+
+@media (max-width: 860px) {
+  .player { flex-wrap: wrap; }
+  #scrub { flex-basis: 100%; order: 3; }
+  main { padding: 24px 16px 64px; }
+  h1 { font-size: 30px; }
+  .mast { flex-direction: column; }
+  .readout, .charts { grid-template-columns: 1fr; gap: 24px; }
+  .picker { grid-template-columns: 1fr; gap: 4px 0; }
+  .picker > span { margin-top: 8px; }
+}
+</style>
+</head>
+<body class="viz-root">
+<main>
+  <header class="mast">
+    <div>
+      <h1>Odometry noise sim</h1>
+      <p class="lede">Each run drives a scripted path in the PhotonVision sim with one odometry error turned on, then scores
+        three pose estimates against ground truth: <b>odometry alone</b>, the <b>WPILib estimator</b> fed PhotonVision poses,
+        and <b>gtsam</b> fed raw tag corners.</p>
+    </div>
+    <div class="seg theme" role="group" aria-label="Color theme">
+      <button data-theme-set="light">Light</button><button data-theme-set="auto" aria-pressed="true">Auto</button><button data-theme-set="dark">Dark</button>
+    </div>
+  </header>
+
+  <div class="field-wrap">
+    <div id="field"></div>
+  </div>
+  <div class="player">
+    <button id="play" data-state="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-play" d="M6 4.5v11l9-5.5z"/><path class="i-pause" d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z"/></svg></button>
+    <input type="range" id="scrub" min="0" max="30" step="0.05" value="0" aria-label="Time in the run, seconds">
+    <output id="tnow" for="scrub">0.0 s</output>
+    <div class="seg" id="speed" role="group" aria-label="Playback speed">
+      <button data-x="0.25">¼×</button><button data-x="0.5">½×</button><button data-x="1" aria-pressed="true">1×</button><button data-x="2">2×</button><button data-x="4">4×</button>
+    </div>
+  </div>
+
+  <div class="picker">
+    <span id="lblScenario">Scenario</span><div class="seg" id="pickScenario" role="group" aria-labelledby="lblScenario"></div>
+    <span id="lblNoise">Odometry error</span><div class="seg" id="pickNoise" role="group" aria-labelledby="lblNoise"></div>
+    <span id="lblSeed">Seed</span><div class="seg" id="pickSeed" role="group" aria-labelledby="lblSeed"></div>
+    <span id="lblZoom">Field view</span><div class="seg" id="zoom" role="group" aria-labelledby="lblZoom">
+      <button data-z="field" aria-pressed="true">Whole field</button><button data-z="fit">Zoom to path</button></div>
+  </div>
+
+  <div class="readout" id="readout"></div>
+
+  <div class="charts">
+    <div class="chart">
+      <div class="chart-head"><h3>Position error over time</h3>
+        <div class="seg" id="yscale" role="group" aria-label="Error axis scale"><button data-s="log" aria-pressed="true">Log</button><button data-s="lin">Linear</button></div>
+      </div>
+      <div id="errPos"></div>
+    </div>
+    <div class="chart">
+      <div class="chart-head"><h3>Heading error over time</h3></div>
+      <div id="errHdg"></div>
+    </div>
+  </div>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2>Every scenario and error source</h2>
+        <p class="sub">Dots are the mean over seeds; whiskers span the best and worst seed. All columns share one log axis, in <span id="unit">cm</span>.
+          Pick a cell to load that run on the field.</p>
+      </div>
+      <div class="seg" id="metric" role="group" aria-label="Metric">
+        <button data-m="pos_rms_cm" aria-pressed="true">Position RMS</button><button data-m="pos_max_cm">Worst position</button><button data-m="hdg_max_deg">Worst heading</button>
+      </div>
+    </div>
+    <div class="matrix-scroll"><div class="matrix" id="matrix"></div></div>
+    <details><summary>Show as a table</summary><div id="table"></div></details>
+  </section>
+</main>
+<div id="tip" role="status"></div>
+<script>
+const DATA = /*DATA*/null;
+const EST = [
+  { id: "odom_only", name: "Odometry alone", desc: "Dead reckoning from the true start pose. Shows the raw effect of each error." },
+  { id: "wpilib_est", name: "WPILib estimator", desc: "SwerveDrivePoseEstimator with PhotonVision multi-tag and single-tag poses." },
+  { id: "gtsam", name: "gtsam", desc: "gtsam-node fixed-lag smoother on odometry and tag corner reprojection." },
+];
+// Comparison page (build_report.py --base): gtsam from the base sweep is a fourth, dashed series
+const CMP = DATA.compare;
+if (CMP) { EST[2].name = CMP.name; EST[2].desc = CMP.desc; EST.push({ id: "gtsam_base", name: CMP.baseName, desc: CMP.baseDesc, base: true }); }
+const DASH = (id) => id === "gtsam_base" ? { "stroke-dasharray": "7 5" } : {};
+const SCEN = [
+  ["straight", "Straight", "along the nap"], ["strafe", "Strafe", "across the nap"], ["spin", "Spin", "in place, 2 rad/s"],
+  ["stationary", "Stationary", "sitting still"], ["square", "Square", "stop at each corner"], ["mixed", "Figure-8", "while rotating"],
+];
+const NOISE_ALL = [["none", "None"], ["gyro", "Gyro"], ["wheel", "Wheel scale"], ["wear", "Wheel wear 5%"], ["azimuth", "Azimuth"], ["carpet+", "Carpet +x"],
+  ["carpet-", "Carpet −x"], ["quant", "Encoder counts"], ["all", "All odometry"], ["cam", "Camera mount"]];
+const NOISE = NOISE_ALL.filter(([k]) => DATA.summary.some((r) => r.run.includes(`_${k}_s`))); // only what this sweep ran
+const SCEN_NAME = Object.fromEntries(SCEN.map(([k, a, b]) => [k, `${a} (${b})`]));
+const NOISE_NAME = Object.fromEntries(NOISE);
+const F = DATA.field;
+const NS = "http://www.w3.org/2000/svg";
+const shown = new Set(EST.map((e) => e.id).filter((id) => !(CMP && id === "odom_only")));
+let metric = "pos_rms_cm", yScale = "log", zoom = "field";
+
+// ---------- data ----------
+const parseRun = (run) => { const i = run.indexOf("_"), j = run.lastIndexOf("_s");
+  return { sc: run.slice(0, i), nz: run.slice(i + 1, j), seed: run.slice(j + 2) }; };
+const agg = {}, seeds = new Set();
+for (const r of DATA.summary) { if (r.n === "0") continue; const { sc, nz, seed } = parseRun(r.run); seeds.add(seed);
+  (agg[`${sc}|${nz}|${r.estimator}`] ||= []).push({ seed, ...r }); }
+const SEEDS = [...seeds].sort();
+const stats = (sc, nz, est, m) => { const rs = agg[`${sc}|${nz}|${est}`]; if (!rs) return null; const xs = rs.map((r) => +r[m]);
+  return { mean: xs.reduce((a, b) => a + b, 0) / xs.length, min: Math.min(...xs), max: Math.max(...xs), per: rs.map((r) => [r.seed, +r[m]]) }; };
+
+// ---------- helpers ----------
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
+const fmt = (v) => v == null ? "–" : v < 0.01 ? "<0.01" : v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : v.toFixed(0);
+const logScale = (d0, d1, r0, r1) => { const a = Math.log10(d0), b = Math.log10(d1);
+  return (v) => r0 + (Math.log10(Math.max(v, d0)) - a) / (b - a) * (r1 - r0); };
+const linScale = (d0, d1, r0, r1) => (v) => r0 + (v - d0) / (d1 - d0) * (r1 - r0);
+const niceTicks = (lo, hi, n = 5) => { const span = hi - lo || 1, mag = 10 ** Math.floor(Math.log10(span / n));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => span / s <= n); const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out; };
+const logTicks = (lo, hi) => { const out = []; for (let p = Math.round(Math.log10(lo)); p <= Math.round(Math.log10(hi)); p++) out.push(10 ** p); return out; };
+const tickLbl = (v) => v >= 1 ? String(v) : String(+v.toPrecision(1));
+const tip = document.getElementById("tip");
+const showTip = (html, ev) => { tip.innerHTML = html; tip.style.display = "block"; const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + 16, y = ev.clientY + 16; if (x + w > innerWidth - 8) x = ev.clientX - w - 16; if (y + h > innerHeight - 8) y = ev.clientY - h - 16;
+  tip.style.left = x + "px"; tip.style.top = y + "px"; };
+const hideTip = () => { tip.style.display = "none"; };
+const sw = (id) => `<i style="background:var(--s-${id})"></i>`;
+function seg(box, items, current, onPick, key = "v") {
+  box.innerHTML = items.map(([v, label]) => `<button data-${key}="${v}" aria-pressed="${v === current}">${label}</button>`).join("");
+  box.onclick = (ev) => { const b = ev.target.closest("button"); if (b) onPick(b.dataset[key]); };
+}
+const press = (box, attr, v) => { for (const b of box.children) b.setAttribute("aria-pressed", b.dataset[attr] === v); };
+
+// ---------- selection ----------
+let sel = { sc: "mixed", nz: "all", seed: SEEDS[0] };
+const runOf = () => DATA.runs[`${sel.sc}_${sel.nz}_s${sel.seed}`];
+function select(patch) { sel = { ...sel, ...patch }; renderPicker(); tMax = timeOf(runOf()); renderField(); renderReadout(); renderCharts(); renderMatrix(); resetClock(); }
+function renderPicker() {
+  seg(document.getElementById("pickScenario"), SCEN.map(([k, a]) => [k, a]), sel.sc, (v) => select({ sc: v }));
+  seg(document.getElementById("pickNoise"), NOISE, sel.nz, (v) => select({ nz: v }));
+  seg(document.getElementById("pickSeed"), SEEDS.map((s) => [s, s]), sel.seed, (v) => select({ seed: v }));
+}
+
+// ---------- field ----------
+// One clock drives the field, the charts and the readout: setTime(t). Playback advances it.
+const ROBOT = 0.80; // bumper-to-bumper width, m (Constants.kRobotWidth)
+let T = 0, tMax = 0, playing = false, speed = 1, raf = 0, fieldSet = null;
+const timeOf = (run) => run ? Math.max(...run.truth.map((p) => p[0])) : 0;
+const idxAt = (arr, t) => { let lo = 0, hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid][0] <= t) lo = mid + 1; else hi = mid; } return lo; };
+function renderField() {
+  const box = document.getElementById("field"); box.innerHTML = ""; fieldSet = null; const run = runOf(); if (!run) return;
+  const m = 0.55; // margin in field meters, room for the alliance walls and labels
+  let x0 = -m, x1 = F.length + m, y0 = -m, y1 = F.width + m;
+  if (zoom === "fit") {
+    const pts = [...run.truth, ...EST.filter((e) => shown.has(e.id)).flatMap((e) => run[e.id])];
+    x0 = Math.min(...pts.map((p) => p[1])); x1 = Math.max(...pts.map((p) => p[1]));
+    y0 = Math.min(...pts.map((p) => p[2])); y1 = Math.max(...pts.map((p) => p[2]));
+    const span = Math.max(x1 - x0, (y1 - y0) * 2, 2.5), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, pad = 0.15 * span;
+    x0 = cx - span / 2 - pad; x1 = cx + span / 2 + pad; const hh = (x1 - x0) * (F.width + 2 * m) / (F.length + 2 * m); y0 = cy - hh / 2; y1 = cy + hh / 2;
+  }
+  const W = 1240, sc = W / (x1 - x0), H = (y1 - y0) * sc;
+  const X = (v) => (v - x0) * sc, Y = (v) => (y1 - v) * sc;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H.toFixed(1)}`, role: "img",
+    "aria-label": `Robot paths on the field: ${SCEN_NAME[sel.sc]}, ${NOISE_NAME[sel.nz]}, seed ${sel.seed}` }, box);
+  el("rect", { x: 0, y: 0, width: W, height: H, rx: 10, fill: "var(--carpet)" }, svg);
+  const clip = el("clipPath", { id: "fc" }, el("defs", {}, svg)); el("rect", { x: 0, y: 0, width: W, height: H, rx: 10 }, clip);
+  const g = el("g", { "clip-path": "url(#fc)" }, svg);
+  if (zoom === "fit") for (const t of niceTicks(x0, x1, 10)) { el("line", { x1: X(t), x2: X(t), y1: 0, y2: H, stroke: "var(--carpet-2)" }, g);
+    el("text", { x: X(t) + 4, y: 18, class: "f-label" }, g).textContent = `${t} m`; }
+  el("rect", { x: X(0), y: Y(F.width), width: F.length * sc, height: F.width * sc, fill: "none", stroke: "var(--tape)", "stroke-width": 2 }, g);
+  el("line", { x1: X(F.length / 2), x2: X(F.length / 2), y1: Y(0), y2: Y(F.width), stroke: "var(--tape-2)", "stroke-width": 1.5 }, g);
+  el("rect", { x: X(0) - 8, y: Y(F.width), width: 8, height: F.width * sc, fill: "var(--alliance-blue)" }, g);
+  el("rect", { x: X(F.length), y: Y(F.width), width: 8, height: F.width * sc, fill: "var(--alliance-red)" }, g);
+  if (zoom === "field") {
+    const lw = (x, t, rot) => { const tx = el("text", { x, y: Y(F.width / 2), class: "f-label", "text-anchor": "middle",
+      transform: `rotate(${rot} ${x} ${Y(F.width / 2)})` }, g); tx.textContent = t; };
+    lw(X(0) - 20, "Blue alliance wall", -90); lw(X(F.length) + 22, "Red alliance wall", 90);
+  }
+  const nap = sel.nz === "carpet+" || sel.nz === "all" ? 1 : sel.nz === "carpet-" ? -1 : 0;
+  if (nap) {
+    for (const f of [0.18, 0.5, 0.82]) for (let xx = 1.2; xx < F.length - 0.6; xx += 1.6) {
+      const cx = X(xx), cy = Y(F.width * f), s = 7 * nap;
+      el("path", { d: `M${cx - s},${cy - 7} L${cx + s},${cy} L${cx - s},${cy + 7}`, fill: "none", stroke: "var(--carpet-2)", "stroke-width": 3, "stroke-linecap": "round" }, g);
+    }
+    el("text", { x: 18, y: H - 12, class: "f-label" }, svg).textContent =
+      `Carpet nap runs toward the ${nap > 0 ? "red" : "blue"} wall: travel along it goes 2% farther than the wheels report`;
+  }
+  const usable = DATA.vision?.tags ? new Set(DATA.vision.tags) : null;
+  for (const [id, tx, ty, yaw] of F.tags) {
+    const cx = X(tx), cy = Y(ty), hx = Math.cos(yaw), hy = Math.sin(yaw), half = 0.0825 * sc + 3;
+    if (usable && !usable.has(id)) { // not visible to the cameras in this setup
+      el("line", { x1: cx - hy * half, y1: cy - hx * half, x2: cx + hy * half, y2: cy + hx * half, stroke: "var(--tape-2)", "stroke-width": 2, "stroke-linecap": "round", opacity: 0.45 }, g);
+      continue;
+    }
+    el("line", { x1: cx - hy * half, y1: cy - hx * half, x2: cx + hy * half, y2: cy + hx * half, stroke: "var(--tape)", "stroke-width": 3, "stroke-linecap": "round" }, g);
+    const off = zoom === "fit" ? 16 : 13;
+    el("text", { x: cx + hx * off, y: cy - hy * off + 3.5, class: "f-tag", "text-anchor": "middle" }, g).textContent = id;
+  }
+  // paths: the whole run faint, the part already driven solid
+  const series = [["truth", "var(--truth)"], ...EST.filter((e) => shown.has(e.id)).map((e) => [e.id, `var(--f-${e.id})`])];
+  const segs = {}, done = {};
+  for (const [id, stroke] of series) {
+    segs[id] = run[id].map((p) => `${X(p[1]).toFixed(1)},${Y(p[2]).toFixed(1)}`);
+    const dash = id === "truth" ? { "stroke-dasharray": "6 6" } : DASH(id);
+    el("path", { d: "M" + segs[id].join("L"), class: "path", stroke, opacity: 0.22, ...dash }, g);
+    done[id] = el("path", { class: "path", stroke, opacity: id === "truth" ? 0.85 : 1, ...dash }, g);
+  }
+  if (run.truth.length) { const [, sx, sy] = run.truth[0]; el("circle", { cx: X(sx), cy: Y(sy), r: 5, fill: "none", stroke: "var(--truth)", "stroke-width": 2 }, g); }
+  // robots: true footprint as an outline, each estimate as a heading pointer
+  const half = ROBOT / 2 * sc, hand = Math.min(Math.max(0.45 * sc, 18), 150);
+  const bots = {};
+  for (const [id, stroke] of series) {
+    const b = el("g", { visibility: "hidden" }, g);
+    if (id === "truth") {
+      if (DATA.vision?.rangeM) el("circle", { r: DATA.vision.rangeM * sc, fill: "none", stroke: "var(--tape-2)", "stroke-width": 1.5, "stroke-dasharray": "2 6", opacity: 0.8 }, b);
+      el("rect", { x: -half, y: -half, width: 2 * half, height: 2 * half, rx: 3, fill: "rgba(241,244,242,.08)", stroke, "stroke-width": 2, "stroke-dasharray": "5 4" }, b);
+      el("line", { x1: 0, y1: 0, x2: half, y2: 0, stroke, "stroke-width": 2 }, b);
+    } else {
+      // a clock hand: overlapping estimates still show their heading differences at the tips
+      el("line", { x1: 0, y1: 0, x2: hand, y2: 0, stroke, "stroke-width": 3, "stroke-linecap": "round" }, b);
+      el("circle", { r: 5.5, fill: stroke, stroke: "var(--carpet)", "stroke-width": 2 }, b);
+    }
+    bots[id] = b;
+  }
+  const lg = el("g", { transform: `translate(${W - 18}, ${H - 16})` }, svg);
+  el("line", { x1: -352, x2: -324, y1: -4, y2: -4, stroke: "var(--truth)", "stroke-width": 2.2, "stroke-dasharray": "6 6" }, lg);
+  el("text", { x: 0, y: 0, class: "f-label", "text-anchor": "end" }, lg).textContent = "Ground truth, ○ start, □ robot, ● estimate with heading";
+  fieldSet = (t) => { for (const [id] of series) { const arr = run[id], i = idxAt(arr, t), p = nearest(arr, t), b = bots[id];
+    // driven path runs through the stored samples, then to the interpolated point
+    const tail = p ? `L${X(p[1]).toFixed(1)},${Y(p[2]).toFixed(1)}` : "";
+    done[id].setAttribute("d", i ? "M" + segs[id].slice(0, i).join("L") + tail : "");
+    if (!p) { b.setAttribute("visibility", "hidden"); continue; }
+    b.setAttribute("transform", `translate(${X(p[1]).toFixed(1)},${Y(p[2]).toFixed(1)}) rotate(${(-p.at(-1) * 180 / Math.PI).toFixed(1)})`);
+    b.setAttribute("visibility", "visible"); } };
+  fieldSet(T);
+}
+document.getElementById("zoom").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; zoom = b.dataset.z; press(ev.currentTarget, "z", zoom); renderField(); };
+
+// ---------- playback ----------
+const scrub = document.getElementById("scrub"), playBtn = document.getElementById("play"), tnow = document.getElementById("tnow");
+function setTime(t) {
+  T = Math.max(0, Math.min(tMax, t)); scrub.value = T; tnow.textContent = `${T.toFixed(1)} s`;
+  scrub.style.setProperty("--pct", `${tMax ? T / tMax * 100 : 0}%`);
+  fieldSet?.(T); for (const m of chartMarkers) m(T);
+  const run = runOf();
+  for (const e of EST) { const out = document.getElementById(`now-${e.id}`); if (!out) continue; const p = run && nearest(run[e.id], T);
+    out.textContent = p ? `${fmt(p[3])} cm, ${fmt(p[4])}° at ${T.toFixed(1)} s` : `no estimate at ${T.toFixed(1)} s`; }
+}
+function setPlaying(on) {
+  playing = on; playBtn.setAttribute("aria-label", on ? "Pause" : "Play"); playBtn.dataset.state = on ? "pause" : "play";
+  cancelAnimationFrame(raf); if (!on) return;
+  if (T >= tMax - 1e-6) setTime(0);
+  let last = performance.now();
+  const step = (now) => { setTime(T + (now - last) / 1000 * speed); last = now;
+    if (T >= tMax) { setPlaying(false); return; } raf = requestAnimationFrame(step); };
+  raf = requestAnimationFrame(step);
+}
+playBtn.onclick = () => setPlaying(!playing);
+scrub.oninput = () => { setPlaying(false); setTime(+scrub.value); };
+document.getElementById("speed").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; speed = +b.dataset.x; press(ev.currentTarget, "x", b.dataset.x); };
+document.addEventListener("keydown", (ev) => { if (ev.code !== "Space" || ev.target.closest("input, button, select, textarea, summary")) return;
+  ev.preventDefault(); setPlaying(!playing); });
+function resetClock() { setPlaying(false); tMax = timeOf(runOf()); scrub.max = tMax; setTime(tMax); }
+
+// ---------- readout ----------
+function renderReadout() {
+  const box = document.getElementById("readout");
+  box.style.setProperty("--n", EST.length); box.classList.toggle("wide", EST.length > 3);
+  box.innerHTML = EST.map((e) => { const r = DATA.summary.find((x) => x.run === `${sel.sc}_${sel.nz}_s${sel.seed}` && x.estimator === e.id);
+    const v = (k) => r && r.n !== "0" ? fmt(+r[k]) : "–";
+    return `<div class="ro ${shown.has(e.id) ? "" : "off"} ${e.base ? "base" : ""}" style="--c:var(--s-${e.id})">
+      <label><input type="checkbox" data-est="${e.id}" ${shown.has(e.id) ? "checked" : ""}>${e.name}</label>
+      <dl><div><dt>Position RMS</dt><dd>${v("pos_rms_cm")}<small>cm</small></dd></div>
+          <div><dt>Worst position</dt><dd>${v("pos_max_cm")}<small>cm</small></dd></div>
+          <div><dt>Worst heading</dt><dd>${v("hdg_max_deg")}<small>°</small></dd></div></dl>
+      <p class="now" id="now-${e.id}"></p>
+      <p class="desc">${e.desc}</p></div>`; }).join("");
+}
+document.getElementById("readout").addEventListener("change", (ev) => { const id = ev.target.dataset.est; if (!id) return;
+  ev.target.checked ? shown.add(id) : shown.delete(id); renderField(); renderReadout(); renderCharts(); renderMatrix(); setTime(T); });
+
+// ---------- time charts ----------
+let chartMarkers = [];
+function renderCharts() {
+  chartMarkers = []; const run = runOf();
+  for (const id of ["errPos", "errHdg"]) document.getElementById(id).innerHTML = "";
+  if (!run) return;
+  for (const [boxId, col, unit] of [["errPos", 3, "cm"], ["errHdg", 4, "°"]]) {
+    const W = 600, H = 250, left = 46, right = 10, top = 10, bottom = 28;
+    const vals = EST.filter((e) => shown.has(e.id)).flatMap((e) => run[e.id].map((p) => p[col]));
+    const vmax = Math.max(...vals, 0.1), lo = 0.01, hi = 10 ** Math.ceil(Math.log10(vmax));
+    const yT = yScale === "log" ? logTicks(lo, hi) : niceTicks(0, vmax, 5);
+    const y = yScale === "log" ? logScale(lo, hi, H - bottom, top) : linScale(0, yT.at(-1), H - bottom, top);
+    const x = linScale(0, tMax, left, W - right);
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": boxId === "errPos" ? "Position error over time, cm" : "Heading error over time, degrees" }, document.getElementById(boxId));
+    for (const t of yT) { el("line", { x1: left, x2: W - right, y1: y(t), y2: y(t), stroke: "var(--grid)" }, svg);
+      el("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end" }, svg).textContent = tickLbl(t) + (t === yT.at(-1) ? ` ${unit}` : ""); }
+    for (const t of niceTicks(0, tMax, 6)) el("text", { x: x(t), y: H - 8, "text-anchor": "middle" }, svg).textContent = `${t} s`;
+    el("line", { x1: left, x2: W - right, y1: H - bottom, y2: H - bottom, stroke: "var(--rule)" }, svg);
+    for (const e of EST) if (shown.has(e.id)) el("path", { d: run[e.id].map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[col]).toFixed(1)}`).join(""),
+      fill: "none", stroke: `var(--s-${e.id})`, "stroke-width": 2, "stroke-linejoin": "round", ...DASH(e.id) }, svg);
+    const cross = el("line", { y1: top, y2: H - bottom, stroke: "var(--ink-2)", "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+    const dots = Object.fromEntries(EST.filter((e) => shown.has(e.id)).map((e) => [e.id,
+      el("circle", { r: 4.5, fill: `var(--s-${e.id})`, stroke: "var(--paper)", "stroke-width": 2, visibility: "hidden" }, svg)]));
+    chartMarkers.push((t) => { const vis = t == null ? "hidden" : "visible"; cross.setAttribute("visibility", vis);
+      if (t == null) { for (const c of Object.values(dots)) c.setAttribute("visibility", "hidden"); return; }
+      cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t));
+      for (const [id, c] of Object.entries(dots)) { const p = nearest(run[id], t); if (!p) { c.setAttribute("visibility", "hidden"); continue; }
+        c.setAttribute("cx", x(p[0])); c.setAttribute("cy", y(p[col])); c.setAttribute("visibility", "visible"); } });
+    const hit = el("rect", { x: left, y: top, width: W - left - right, height: H - top - bottom, class: "hit" }, svg);
+    hit.style.cursor = "crosshair";
+    hit.addEventListener("pointermove", (ev) => { const r = svg.getBoundingClientRect();
+      const t = Math.max(0, Math.min(tMax, ((ev.clientX - r.left) / r.width * W - left) / (W - left - right) * tMax));
+      for (const m of chartMarkers) m(t); fieldSet?.(t);
+      showTip(`<b>${t.toFixed(1)} s</b><table>` + EST.filter((e) => shown.has(e.id)).map((e) => { const p = nearest(run[e.id], t);
+        return `<tr><td>${sw(e.id)}${e.name}</td><td class="v">${p ? fmt(p[3]) + " cm" : "–"}</td><td class="v">${p ? fmt(p[4]) + "°" : "–"}</td></tr>`; }).join("") + "</table>", ev); });
+    hit.addEventListener("pointerleave", () => { for (const m of chartMarkers) m(T); fieldSet?.(T); hideTip(); });
+    hit.addEventListener("click", (ev) => { const r = svg.getBoundingClientRect();
+      setPlaying(false); setTime(((ev.clientX - r.left) / r.width * W - left) / (W - left - right) * tMax); });
+  }
+}
+document.getElementById("yscale").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; yScale = b.dataset.s; press(ev.currentTarget, "s", yScale); renderCharts(); setTime(T); };
+// Sample at time t, interpolated between the stored 10 Hz samples so playback moves smoothly.
+// Rows end in heading (rad), which takes the short way around. Gaps over 0.5 s (no estimate yet) give null.
+function nearest(arr, t) {
+  if (!arr?.length) return null;
+  const i = idxAt(arr, t); // first sample after t
+  if (i === 0) return arr[0][0] - t < 0.05 ? arr[0] : null;
+  const a = arr[i - 1];
+  if (i === arr.length) return t - a[0] < 0.5 ? a : null;
+  const b = arr[i], dt = b[0] - a[0];
+  if (dt > 0.5) return null;
+  const f = (t - a[0]) / dt, out = a.map((v, k) => v + (b[k] - v) * f), h = a.length - 1;
+  out[h] = a[h] + (((b[h] - a[h] + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * f;
+  return out;
+}
+
+// ---------- matrix ----------
+function renderMatrix() {
+  const box = document.getElementById("matrix"); box.innerHTML = "";
+  const unit = metric === "hdg_max_deg" ? "°" : " cm";
+  let lo = Infinity, hi = 0;
+  for (const [sc] of SCEN) for (const [nz] of NOISE) for (const e of EST) { if (!shown.has(e.id)) continue; const s = stats(sc, nz, e.id, metric);
+    if (s) { hi = Math.max(hi, s.max); lo = Math.min(lo, Math.max(s.min, 0.01)); } }
+  if (!isFinite(lo)) { lo = 0.01; hi = 1; }
+  lo = 10 ** Math.floor(Math.log10(lo)); hi = 10 ** Math.ceil(Math.log10(Math.max(hi, lo * 10)));
+  const W = 200, H = 34, pad = 16, x = logScale(lo, hi, pad, W - pad), ticks = logTicks(lo, hi);
+  box.insertAdjacentHTML("beforeend", `<div></div>` + SCEN.map(([, a, b]) => `<div class="colhead">${a}<small>${b}</small></div>`).join(""));
+  for (const [nz, nzName] of NOISE) {
+    box.insertAdjacentHTML("beforeend", `<div class="rowhead">${nzName}</div>`);
+    for (const [sc] of SCEN) {
+      const cell = document.createElement("button"); cell.className = "cell";
+      cell.setAttribute("aria-label", `${SCEN_NAME[sc]}, ${nzName}: load on the field`);
+      if (sc === sel.sc && nz === sel.nz) cell.setAttribute("aria-current", "true");
+      const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true" }, cell);
+      for (const t of ticks) el("line", { x1: x(t), x2: x(t), y1: 0, y2: H, stroke: "var(--grid)" }, svg);
+      const lines = [];
+      EST.forEach((e, j) => { if (!shown.has(e.id)) return; const s = stats(sc, nz, e.id, metric); if (!s) return; const yy = H / 2 + (j - (EST.length - 1) / 2) * (EST.length > 3 ? 7 : 8);
+        el("line", { x1: x(s.min), x2: x(s.max), y1: yy, y2: yy, stroke: `var(--s-${e.id})`, "stroke-width": 2, "stroke-linecap": "round", ...DASH(e.id) }, svg);
+        el("circle", { cx: x(s.mean), cy: yy, r: 4, fill: `var(--s-${e.id})`, stroke: "var(--paper)", "stroke-width": 1.5 }, svg);
+        lines.push(`<tr><td>${sw(e.id)}${e.name}</td><td class="v">${fmt(s.mean)}${unit}</td><td class="v">${s.per.map(([, v]) => fmt(v)).join(" / ")}</td></tr>`); });
+      cell.addEventListener("pointermove", (ev) => showTip(`<b>${SCEN_NAME[sc]}, ${nzName}</b><table><tr><td></td><td class="v">mean</td><td class="v">per seed</td></tr>${lines.join("")}</table>`, ev));
+      cell.addEventListener("pointerleave", hideTip);
+      cell.addEventListener("click", () => { hideTip(); select({ sc, nz }); document.querySelector(".field-wrap").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); });
+      box.appendChild(cell);
+    }
+  }
+  box.insertAdjacentHTML("beforeend", "<div></div>");
+  for (let i = 0; i < SCEN.length; i++) { const d = document.createElement("div"); d.className = "axisrow";
+    const svg = el("svg", { viewBox: `0 0 ${W} 22`, "aria-hidden": "true" }, d);
+    for (const t of ticks) el("text", { x: x(t), y: 15, "text-anchor": "middle" }, svg).textContent = tickLbl(t);
+    box.appendChild(d); }
+  document.getElementById("unit").textContent = unit.trim() === "°" ? "degrees" : "cm";
+  renderTable(unit);
+}
+function renderTable(unit) {
+  let h = `<table class="data"><tr><th>Scenario</th><th>Odometry error</th>${EST.map((e) => `<th>${e.name} (${unit.trim()})</th>`).join("")}</tr>`;
+  for (const [sc] of SCEN) for (const [nz, nzName] of NOISE) h += `<tr><td>${SCEN_NAME[sc]}</td><td>${nzName}</td>` +
+    EST.map((e) => { const s = stats(sc, nz, e.id, metric); return `<td>${s ? `${fmt(s.mean)} <span style="color:var(--ink-2)">(${fmt(s.min)}–${fmt(s.max)})</span>` : "–"}</td>`; }).join("") + "</tr>";
+  document.getElementById("table").innerHTML = h + "</table>";
+}
+document.getElementById("metric").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; metric = b.dataset.m; press(ev.currentTarget, "m", metric); renderMatrix(); };
+
+// ---------- theme ----------
+document.querySelector(".theme").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; const t = b.dataset.themeSet;
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  press(ev.currentTarget, "themeSet", t); };
+
+if (CMP) {
+  document.querySelector("h1").textContent = CMP.title; document.title = CMP.title;
+  document.querySelector(".lede").innerHTML = CMP.intro;
+}
+if (DATA.vision?.mode === "limited" && !CMP) {
+  const v = DATA.vision;
+  document.querySelector(".lede").insertAdjacentHTML("beforeend", ` <b>Limited vision:</b> ${v.cameras.length === 1 ? `the ${v.cameras[0]} camera only` : v.cameras.join(" and ") + " cameras"},
+    ${(v.rangeM * 3.28084).toFixed(0)} ft range (dotted circle), and only the hub tags (${v.tags.length} of ${F.tags.length}; the faded tags are unused).`);
+  document.title += " (limited vision)";
+}
+renderPicker(); tMax = timeOf(runOf()); renderField(); renderReadout(); renderCharts(); renderMatrix(); resetClock();
+</script>
+</body>
+</html>
