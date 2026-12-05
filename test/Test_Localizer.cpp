@@ -203,3 +203,55 @@ TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
         << "state " << i;
   }
 }
+
+// A stationary robot sees tag 10 in each of 20 frames. Three frames are wrong:
+// one reports neighbouring tag 9's corners as tag 10 (a decode error) and two
+// have one corner dragged 50 px (glare). With plain Gaussian pixel noise the
+// estimate ends 70 cm off (1.8 m at worst) and a Huber kernel 3 cm; with the
+// Cauchy kernel it stays within 1 cm.
+TEST(LocalizerTest, RejectsOutlierTagObservations) {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(1.0), Vector3::Constant(3.0);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.0087), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  // 1.7 m from tag 10 on the 2025 red reef (faces -x); tag 9 is also in view
+  const Pose3 truth{Rot3(), Point3{10, 4.0, 0}};
+  PinholeCamera<Cal3_S2> camera(truth.compose(bodyPcamera), K);
+  auto project = [&](int tag) {
+    const auto worldPcorners = TagModel::WorldToCorners(tag).value();
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners)
+      corners.push_back(camera.project(c));
+    return corners;
+  };
+
+  Localizer localizer;
+  localizer.Reset(truth, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  localizer.AddOdometry({100'000, Pose3(), odomNoise});
+  localizer.Optimize();
+  for (uint64_t t = 200'000; t <= 2'100'000; t += 100'000) {
+    localizer.AddOdometry({t, Pose3(), odomNoise});
+    std::vector<Point2> corners = project(t == 800'000 ? 9 : 10);
+    if (t == 500'000)
+      corners[0] += Point2(40, -30);
+    if (t == 1'400'000)
+      corners[2] += Point2(-30, 40);
+    ASSERT_TRUE(localizer.AddTagObservation(
+        {t - 50'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+    localizer.Optimize();
+  }
+  for (int i = 0; i < 10; i++)
+    localizer.Optimize();
+
+  const Pose3 est = localizer.GetLatestWorldToBody();
+  EXPECT_LT((est.translation() - truth.translation()).norm(), 0.01);
+  EXPECT_LT(Rot3::Logmap(est.rotation().between(truth.rotation())).norm(),
+            0.01);
+}
