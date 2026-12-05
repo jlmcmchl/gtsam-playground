@@ -13,7 +13,7 @@ mkdir -p build && cd build
 cmake .. \
     -GNinja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_TOOLCHAIN_FILE=${WORK}/bookworm/toolchain-config.cmake \
+    -DCMAKE_TOOLCHAIN_FILE=${WORK}/trixie/toolchain-config.cmake \
     -DCMAKE_FIND_ROOT_PATH=${WORK}/prefix \
     -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}"
 

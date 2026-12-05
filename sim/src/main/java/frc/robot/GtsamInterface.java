@@ -63,6 +63,11 @@ public class GtsamInterface {
             DoubleArrayPublisher intrinsics) {}
 
     private final Map<String, CamPubs> cams = new HashMap<>();
+    private final SimNoise noise;
+
+    public GtsamInterface(SimNoise noise) {
+        this.noise = noise;
+    }
     private Pose2d deadReckoned = new Pose2d();
 
     /** Current time in the NT timebase, nanoseconds. */
@@ -148,7 +153,7 @@ public class GtsamInterface {
         return out;
     }
 
-    private static TagDetection[] detections(PhotonPipelineResult r) {
+    private TagDetection[] detections(PhotonPipelineResult r) {
         List<TagDetection> out = new java.util.ArrayList<>();
         for (var t : r.getTargets()) {
             var c = t.getDetectedCorners();
@@ -158,7 +163,8 @@ public class GtsamInterface {
                 flat[2 * i] = c.get(i).x;
                 flat[2 * i + 1] = c.get(i).y;
             }
-            out.add(new TagDetection(t.getFiducialId(), flat));
+            int id = noise.corruptDetection(t.getFiducialId(), flat, Constants.Vision.kTagLayout);
+            out.add(new TagDetection(id, flat));
         }
         return out.toArray(new TagDetection[0]);
     }

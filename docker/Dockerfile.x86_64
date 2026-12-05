@@ -2,7 +2,7 @@
 # Follows README cross-compilation instructions to a T
 # Produces arm64 binaries via x86_64->arm64 cross-compilation
 
-FROM --platform=linux/amd64 debian:bookworm-slim
+FROM --platform=linux/amd64 debian:trixie-slim
 
 # Base build tools + utilities
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -29,9 +29,9 @@ ARG WORK=/workspace
 WORKDIR ${WORK}
 
 # Download and extract arm64 cross-compiler toolchain
-RUN wget -q "https://github.com/wpilibsuite/opensdk/releases/download/v2025-1/arm64-bookworm-2025-x86_64-linux-gnu-Toolchain-12.2.0.tgz" \
-    && tar xf arm64-bookworm-2025-x86_64-linux-gnu-Toolchain-12.2.0.tgz \
-    && rm arm64-bookworm-2025-x86_64-linux-gnu-Toolchain-12.2.0.tgz
+RUN wget -q "https://github.com/wpilibsuite/opensdk/releases/download/v2027-1/arm64-trixie-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz" \
+    && tar xf arm64-trixie-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz \
+    && rm arm64-trixie-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz
 
 RUN mkdir -p prefix
 
@@ -40,7 +40,7 @@ RUN git clone https://github.com/opencv/opencv -b 4.11.0 --depth 1 \
     && cd opencv && mkdir build && cd build \
     && cmake .. \
         -GNinja \
-        -DCMAKE_TOOLCHAIN_FILE=${WORK}/bookworm/toolchain-config.cmake \
+        -DCMAKE_TOOLCHAIN_FILE=${WORK}/trixie/toolchain-config.cmake \
         -DCMAKE_INSTALL_PREFIX=${WORK}/prefix \
         -DBUILD_SHARED_LIBS=off \
         -DBUILD_opencv_ml=OFF \
@@ -57,7 +57,7 @@ COPY docker/build-x86_64.sh /usr/local/bin/build-gtsam.sh
 RUN chmod +x /usr/local/bin/build-gtsam.sh
 
 # /workspace/gtsam-playground will be mounted at runtime
-# prefix and bookworm remain in the image for builds
+# prefix and trixie remain in the image for builds
 ENV WORK=${WORK}
 WORKDIR ${WORK}
 

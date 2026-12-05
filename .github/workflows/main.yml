@@ -18,28 +18,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             arch-name: linuxx86-64
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
             arch-name: linuxarm64
 
     runs-on: ${{ matrix.os }}
+    # Debian trixie: gcc 14 (C++23, needed by WPILib 2027), CMake 3.31 and
+    # OpenCV 4.10 (cv::undistortImagePoints). Same OS as WPILib's 2027 arm64
+    # toolchain and the Docker images.
+    container: debian:trixie
     name: "gtsam-meme - Build - ${{ matrix.arch-name }}"
 
     steps:
-    - uses: actions/checkout@v3
+    - name: Install deps
+      # git before checkout, so it clones a repo rather than downloading a tarball
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends build-essential cmake git ca-certificates libopencv-dev
+
+    - uses: actions/checkout@v4
       with:
         submodules: 'true'
         fetch-depth: 0
 
     - name: Fetch tags
-      run: git fetch --tags --force
-    - run: git describe --tags --always
-
-    - name: Install deps
       run: |
-        sudo apt-get update
-        sudo apt-get install -y cmake gcc g++ libopencv-dev
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        git fetch --tags --force
+    - run: git describe --tags --always
 
     - name: Configure CMake
       # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
@@ -61,37 +68,6 @@ jobs:
           ${{ github.workspace }}/build/bin/*
           ${{ github.workspace }}/build/lib/*
 
-  build-raspi:
-    runs-on: ubuntu-latest
-    steps:
-
-    - uses: actions/checkout@v3
-      with:
-        submodules: 'true'
-        fetch-depth: 0
-    - name: Fetch tags
-      run: git fetch --tags --force
-    - run: git describe --tags --always
-    - uses: pguyot/arm-runner-action@v2
-      with:
-        base_image: raspios_lite_arm64:latest
-        cpu: cortex-a7
-        image_additional_mb: 2500
-        bind_mount_repository: true
-        commands: |
-          sudo apt-get update
-          sudo apt-get install cmake git gcc g++ -y
-          cmake -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=linuxarm64
-          cmake --build build --config ${{env.BUILD_TYPE}}
-
-    - uses: actions/upload-artifact@v3
-      name: Upload jar
-      with:
-        name: gtsam-meme-pi
-        path: |
-          ${{ github.workspace }}/build/bin/*
-          ${{ github.workspace }}/build/lib/*
-
   build-windows:
     runs-on: windows-latest
 
@@ -103,9 +79,6 @@ jobs:
     steps:
     # Borrowed from https://github.com/wpilibsuite/allwpilib/blob/main/.github/workflows/cmake.yml
     - uses: ilammy/msvc-dev-cmd@v1
-
-    - name: Install CMake
-      uses: lukka/get-cmake@v3.27.6
 
     - name: Run sccache-cache
       uses: mozilla-actions/sccache-action@v0.0.3
@@ -119,11 +92,8 @@ jobs:
       run: git fetch --tags --force
     - run: git describe --tags --always
 
-    - name: Setup cmake
-      uses: jwlawson/actions-setup-cmake@v1.13
-
     - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -G "Visual Studio 17 2022" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
       env:
         SCCACHE_GHA_ENABLED: "true"
 
@@ -142,12 +112,12 @@ jobs:
           ${{ github.workspace }}/build/lib/*
 
   release:
-    needs: [build-host, build-raspi, build-windows]
+    needs: [build-host, build-windows]
     runs-on: ubuntu-22.04
     steps:
       # Download literally every single artifact. This also downloads client and docs,
       # but the filtering below won't pick these up (I hope)
-      - uses: actions/download-artifact@v2
+      - uses: actions/download-artifact@v4
 
       - run: find
 

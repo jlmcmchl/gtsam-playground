@@ -29,7 +29,7 @@ public class Robot extends TimedRobot {
     private final SimNoise noise = SimNoise.fromEnv();
     private SwerveDrive drivetrain;
     private Vision vision;
-    private final GtsamInterface gtsam = new GtsamInterface();
+    private final GtsamInterface gtsam = new GtsamInterface(noise);
     private final Timer phaseTimer = new Timer();
     private volatile Phase phase = Phase.WAIT_FOR_NODE;
     private int exitCode = 0;
@@ -183,6 +183,8 @@ public class Robot extends TimedRobot {
     /** End the run. Logs "done", which run_matrix.sh checks for. */
     private void finish() {
         phase = Phase.DONE;
+        if (noise.outlier)
+            DataLogManager.log("outliers: wrongId=" + noise.outlierWrongIds + " corner=" + noise.outlierCorners);
         DataLogManager.log("done");
         DataLogManager.stop();
         if (clockThread == null) System.exit(exitCode);
