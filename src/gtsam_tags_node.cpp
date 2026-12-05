@@ -37,6 +37,7 @@
 #include <wpi/math/geometry/struct/Twist3dStruct.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/DoubleTopic.hpp>
+#include <wpi/nt/MultiSubscriber.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 #include <wpi/nt/NetworkTableListener.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
@@ -104,10 +105,14 @@ int main(int argc, char **argv) {
 
   // Wake when any input under the root table changes instead of polling on a
   // fixed period. Remote-only, so our own output publishes don't wake us.
-  wpi::nt::NetworkTableListenerPoller poller{inst};
+  // keepDuplicates: a stationary robot sends identical zero twists, which
+  // must still wake the loop.
   const std::string inputPrefix = config.rootTableName + "/";
   const std::string_view prefixes[] = {inputPrefix};
-  poller.AddListener(prefixes, wpi::nt::EventFlags::VALUE_REMOTE);
+  wpi::nt::MultiSubscriber inputSub{
+      inst, prefixes, {.sendAll = true, .keepDuplicates = true}};
+  wpi::nt::NetworkTableListenerPoller poller{inst};
+  poller.AddListener(inputSub, wpi::nt::EventFlags::VALUE_REMOTE);
 
   while (true) {
     // Timeout is only a safety net; a spurious wake finds nothing and skips.
