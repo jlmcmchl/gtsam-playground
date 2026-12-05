@@ -22,8 +22,12 @@
  * SOFTWARE.
  */
 
+#include <charconv>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <deque>
 
@@ -190,10 +194,25 @@ int main(int argc, char **argv) {
   nt::NetworkTableInstance inst = nt::NetworkTableInstance::GetDefault();
 
   inst.StopServer();
-  // GTSAM_NT_PORT overrides the server port (0 = default), e.g. to run several
-  // sim + node pairs side by side
-  const char *portEnv = std::getenv("GTSAM_NT_PORT");
-  inst.SetServer(config.ntServerURI.c_str(), portEnv ? std::atoi(portEnv) : 0);
+  // GTSAM_NT_PORT overrides the server port, e.g. to run several sim + node
+  // pairs side by side
+  unsigned int ntPort = nt::NetworkTableInstance::kDefaultPort4;
+  if (const char *portEnv = std::getenv("GTSAM_NT_PORT")) {
+    const std::string_view str{portEnv};
+    int port = 0;
+    const auto [end, ec] =
+        std::from_chars(str.data(), str.data() + str.size(), port);
+    if (ec != std::errc{} || end != str.data() + str.size() || port < 1 ||
+        port > 65535) {
+      fmt::println(stderr, "GTSAM_NT_PORT='{}' is not a port number (1-65535)",
+                   str);
+      return 1;
+    }
+    ntPort = port;
+  }
+  fmt::println("Connecting to NT server {} on port {}", config.ntServerURI,
+               ntPort);
+  inst.SetServer(config.ntServerURI.c_str(), ntPort);
   inst.StartClient4("gtsam-meme");
   auto loopTimeMeasuredPub = inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms").Publish({ .sendAll = true });
   auto loopTime = std::chrono::milliseconds(10);

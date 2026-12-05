@@ -53,6 +53,8 @@ I visualize output data usually using advantagescope. The 3d visualizer is great
 
 In order for the data transfer to work properly, start advantagescope, then sim, then run gtsam-node. The /SmartDashboard/VisionSystemSim-main/Sim Field/Gtsam Robot topic will show the fused pose of the robot.
 
+`GTSAM_NT_PORT` overrides the NT4 server port (1-65535; default 5810), for example to run several sim and node pairs side by side, each on its own port. The node prints the server and port it connects to, and exits if the value isn't a valid port.
+
 # NT API
 
 As of right now, these are our publishers/subscribers. The NT4-provided set timestamp is used for latency compensation. The list of camera names is configured by changing the config JSON. If no arguemnts are provided, the config is pulled from the file `test/resources/simulator.json`. If one argument is provided to gtsam-node, then that arguemnt is used as the path instead. The JSON example below shows two cameras with given tag corner pixel standard deviations, plus global odometry standard deviations on rotation and translation.
