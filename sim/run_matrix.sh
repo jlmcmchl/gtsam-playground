@@ -18,7 +18,7 @@ if ls "$OUT"/*.wpilog >/dev/null 2>&1 && [ "${FORCE:-}" != 1 ]; then
   echo "$OUT already has logs; analyze.py would mix them into this sweep. Use another dir or FORCE=1." >&2
   exit 1
 fi
-mkdir -p "$OUT"
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd)  # runs log to $OUT from the sim dir
 ./gradlew build extractReleaseNative -x test -q --console=plain || exit 1
 export SIM_SPEED=${SIM_SPEED:-1}
 # Limited vision runs one camera, and the node waits for every configured camera
@@ -38,7 +38,7 @@ run_one() {  # args: index scenario noise seed
   trap 'kill $node_pid 2>/dev/null' EXIT
   GTSAM_NT_PORT=$port "$NODE" "$NODE_CONFIG" >"$OUT/$tag.node.txt" 2>&1 &
   node_pid=$!
-  SIM_NT_PORT=$port SIM_SCENARIO=$2 SIM_NOISE=$3 SIM_SEED=$4 SIM_LOG_DIR="$PWD/$OUT" SIM_LOG_NAME="$tag" \
+  SIM_NT_PORT=$port SIM_SCENARIO=$2 SIM_NOISE=$3 SIM_SEED=$4 SIM_LOG_DIR="$OUT" SIM_LOG_NAME="$tag" \
     DYLD_LIBRARY_PATH=$LIB timeout 180 "$JAVA_HOME/bin/java" -Djava.library.path="$LIB" -jar "$JAR" \
     >"$OUT/$tag.sim.txt" 2>&1 &
   sim_pid=$!
