@@ -1,0 +1,8 @@
+{
+  "title": "PR #1: odometry noise that grows with distance",
+  "intro": "Limited vision: the front camera only, 20 ft range (dotted circle), and only the hub tags (the faded tags are unused), so the robot drives long stretches without a tag. <b>Solid aqua</b> is gtsam with PR #1's per-distance odometry noise (<code>transNoisePerSqrtMeter</code> 0.10 m/√m, <code>rotNoisePerSqrtRadian</code> 0.01 rad/√rad). <b>Dashed gray</b> is gtsam with the fixed per-step noise only. Same scripted runs and seeds. With biased odometry (wheel wear, carpet, all errors) it pulls back to the tags faster after a gap: figure-8 with all errors drops from 24.8 to 11.6 cm RMS and 59 to 25 cm worst, now ahead of WPILib (19.5 cm). Accurate odometry barely changes. Strafe never sees a tag, so nothing can help there.",
+  "name": "gtsam with PR #1",
+  "desc": "Odometry noise floor plus 0.10 m/√m and 0.01 rad/√rad of random walk.",
+  "baseName": "gtsam before PR #1",
+  "baseDesc": "Fixed per-step odometry noise only (4 mm, 0.5°)."
+}

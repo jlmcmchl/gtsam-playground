@@ -1,0 +1,8 @@
+{
+  "title": "PR #2: vision interpolated between odometry states",
+  "intro": "Full vision: front and back cameras, every tag. <b>Solid aqua</b> is gtsam with PR #2, which places each camera frame at its exact capture time by interpolating along the odometry step around it. <b>Dashed gray</b> is gtsam without it: each frame snaps to the nearest odometry state, up to 10 ms away. Same scripted runs and seeds. With accurate odometry it is the difference between 0.03–0.05 cm and 0.3–1.4 cm RMS; spinning in place goes from 1.35 cm and 1.3° to 0.03 cm and 0.02°. With large odometry errors (wheel wear, all) the odometry error dominates and the two match.",
+  "name": "gtsam with PR #2",
+  "desc": "Each frame attached at its capture time, interpolated along the odometry step.",
+  "baseName": "gtsam before PR #2",
+  "baseDesc": "Each frame snapped to the nearest odometry state (up to 10 ms off)."
+}
