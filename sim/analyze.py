@@ -15,6 +15,7 @@ between consecutive estimates from the end of a blackout to 0.5 s after it, and 
 0.5 s after (mean over windows).
 """
 
+import itertools
 import json
 import math
 import os
@@ -88,7 +89,11 @@ def score(est, truth):
 
 def blackout_metrics(est, truth, windows):
     """Drift at each blackout's end and the max error step within 0.5 s after it, in cm."""
-    err = sorted((t, (x - truth[t][0], y - truth[t][1])) for t, (x, y, _) in est.items() if t in truth)
+    err = sorted(
+        (t, (x - truth[t][0], y - truth[t][1]))
+        for t, (x, y, _) in est.items()
+        if t in truth
+    )
     drift, jump, settled = [], [], []
     for _start, end in windows:
         if end is None:  # still dark when the log ended
@@ -100,7 +105,11 @@ def blackout_metrics(est, truth, windows):
         drift.append(math.hypot(*before[-1]))
         settled.append(math.hypot(*after[-1]))
         seq = [before[-1], *after]
-        jump.append(max(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(seq, seq[1:])))
+        jump.append(
+            max(
+                math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in itertools.pairwise(seq)
+            )
+        )
     if not drift:
         return {}
     return {
@@ -118,8 +127,10 @@ def main():
     logs = [a for a in sys.argv[1:] if not a.startswith("--")]
     csv = "--csv" in sys.argv
     if csv:
-        print("run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg,unmatched,"
-              + ",".join(BLACKOUT_COLS))
+        print(
+            "run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg,unmatched,"
+            + ",".join(BLACKOUT_COLS)
+        )
     for log in logs:
         run = os.path.basename(log).removesuffix(".wpilog")
         s = load(log)
@@ -128,28 +139,43 @@ def main():
             b = blackout_metrics(s[est], s["truth"], s["windows"])
             bcsv = ",".join(f"{b[k]:.3f}" if b else "" for k in BLACKOUT_COLS)
             if r["n"] == 0:
-                print(f"{run},{est},0,,,,,,{r['unmatched']},{bcsv}" if csv
-                      else f"{run:28s} {est:11s} no matching samples ({r['unmatched']} unmatched)")
+                print(
+                    f"{run},{est},0,,,,,,{r['unmatched']},{bcsv}"
+                    if csv
+                    else f"{run:28s} {est:11s} no matching samples ({r['unmatched']} unmatched)"
+                )
                 continue
             if csv:
-                print(f"{run},{est},{r['n']}," + ",".join(f"{r[k]:.3f}" for k in list(r)[1:-1])
-                      + f",{r['unmatched']},{bcsv}")
+                print(
+                    f"{run},{est},{r['n']},"
+                    + ",".join(f"{r[k]:.3f}" for k in list(r)[1:-1])
+                    + f",{r['unmatched']},{bcsv}"
+                )
             else:
                 print(
                     f"{run:28s} {est:11s} n={r['n']:5d}  pos rms {r['pos_rms_cm']:6.2f} max {r['pos_max_cm']:6.2f}"
                     f" final {r['pos_final_cm']:6.2f} cm   hdg max {r['hdg_max_deg']:5.2f} final {r['hdg_final_deg']:5.2f} deg"
                     f"  unmatched {r['unmatched']}"
-                    + (f"  blackout drift mean {b['drift_mean_cm']:.2f} max {b['drift_max_cm']:.2f}"
-                       f" jump {b['jump_max_cm']:.2f} settled {b['settled_mean_cm']:.2f} cm" if b else "")
+                    + (
+                        f"  blackout drift mean {b['drift_mean_cm']:.2f} max {b['drift_max_cm']:.2f}"
+                        f" jump {b['jump_max_cm']:.2f} settled {b['settled_mean_cm']:.2f} cm"
+                        if b
+                        else ""
+                    )
                 )
 
 
 def _check():
     """Blackout 1.0-2.0 s; error grows 0->10 cm in it, snaps back to 0 at 2.1 s."""
     truth = {t: (0.0, 0.0, 0.0) for t in range(0, 3_000_000, 100_000)}
-    est = {t: ((0.1 * min(max(t - 1e6, 0), 1e6) / 1e6) if t < 2_100_000 else 0.0, 0.0, 0.0) for t in truth}
+    est = {
+        t: ((0.1 * min(max(t - 1e6, 0), 1e6) / 1e6) if t < 2_100_000 else 0.0, 0.0, 0.0)
+        for t in truth
+    }
     b = blackout_metrics(est, truth, [(1_000_000, 2_000_000), (2_900_000, None)])
-    assert abs(b["drift_max_cm"] - 9.0) < 1e-9 and abs(b["jump_max_cm"] - 10.0) < 1e-9, b
+    assert (
+        abs(b["drift_max_cm"] - 9.0) < 1e-9 and abs(b["jump_max_cm"] - 10.0) < 1e-9
+    ), b
     assert b["settled_mean_cm"] == 0.0, b
 
 
