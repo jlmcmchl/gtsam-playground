@@ -186,6 +186,18 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   const Pose3_ worldTbody_fac(Pose3_(attachKey), &Pose3::transformPoseFrom,
                               Pose3_(lowerTobs));
 
+  // Cauchy kernel: a corner far off its prediction (misread tag ID, glare on
+  // a corner) gets almost no weight instead of pulling at full weight. k = 3
+  // whitened sigmas leaves vision correcting a few sigma of odometry drift at
+  // nearly full weight; Huber still let wrong frames drag the pose tens of
+  // cm, and k = 1 slowed drift correction. Weights are set when a factor is
+  // linearized, normally on insertion at the current estimate, so the
+  // default iSAM2 relinearization is enough.
+  // ponytail: one fixed k. An estimate tens of sigma off (bad initial guess)
+  // gets weak vision until it closes in; make k config if that bites.
+  const auto cornerNoise = noiseModel::Robust::Create(
+      noiseModel::mEstimator::Cauchy::Create(3.0), cameraNoise);
+
   for (size_t i = 0; i < NUM_CORNERS; i++) {
     // corner in image space
     Point2 measurement = corners[i];
@@ -193,7 +205,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
     const auto prediction = PredictLandmarkImageLocation(
         worldTbody_fac, robotTcamera, cameraCal, worldPcorners[i]);
 
-    graph.addExpressionFactor(prediction, measurement, cameraNoise);
+    graph.addExpressionFactor(prediction, measurement, cornerNoise);
   }
   return true;
 }
