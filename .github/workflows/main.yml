@@ -92,8 +92,15 @@ jobs:
       run: git fetch --tags --force
     - run: git describe --tags --always
 
+    - name: Install OpenCV
+      # prebuilt OpenCV in C:\tools\opencv; its DLLs go on PATH for the tests
+      run: |
+        choco install opencv -y --no-progress
+        $bin = (Resolve-Path C:\tools\opencv\build\x64\vc*\bin | Select-Object -Last 1).Path
+        echo $bin >> $env:GITHUB_PATH
+
     - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -DOpenCV_DIR=C:/tools/opencv/build -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
       env:
         SCCACHE_GHA_ENABLED: "true"
 
