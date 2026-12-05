@@ -2,14 +2,14 @@ name: Docker x86_64 (Cross-compilation)
 
 on:
   push:
-    branches: [main]
+    branches: [main, other-stuff]
     paths:
       - 'docker/**'
       - 'src/**'
       - 'CMakeLists.txt'
       - '.github/workflows/docker-x86_64.yml'
   pull_request:
-    branches: [main]
+    branches: [main, other-stuff]
   workflow_dispatch:
 
 jobs:
