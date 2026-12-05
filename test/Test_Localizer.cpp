@@ -255,3 +255,47 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
   EXPECT_LT(Rot3::Logmap(est.rotation().between(truth.rotation())).norm(),
             0.01);
 }
+
+// Worn wheels: odometry reports 1/0.95 of the real travel. Driving at tag 10
+// with a frame every 100 ms, the localizer should learn the 0.95 scale and
+// stay on truth instead of being dragged 5% ahead between frames.
+TEST(LocalizerTest, LearnsOdometryScale) {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(0.1), Vector3::Constant(0.1);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.001), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  // 1 m/s forward toward tag 10 (2025 red reef, faces -x)
+  const Pose3 start{Rot3(), Point3{6, 4.0, 0}};
+  auto truth = [&](uint64_t t) {
+    return start.compose(Pose3{Rot3(), Point3{t * 1e-6, 0, 0}});
+  };
+  const Pose3 reportedStep{Rot3(), Point3{0.02 / 0.95, 0, 0}};
+
+  Localizer localizer;
+  localizer.Reset(start, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  for (uint64_t t = 20'000; t <= 3'000'000; t += 20'000) {
+    localizer.AddOdometry({t, reportedStep, odomNoise});
+    if (t % 100'000 == 0) {
+      PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
+      std::vector<Point2> corners;
+      for (const Point3 &c : TagModel::WorldToCorners(10).value())
+        corners.push_back(camera.project(c));
+      ASSERT_TRUE(localizer.AddTagObservation(
+          {t - 10'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+    }
+    localizer.Optimize();
+  }
+
+  EXPECT_NEAR(localizer.GetLatestOdomScale(), 0.95, 0.005);
+  EXPECT_LT((localizer.GetLatestWorldToBody().translation() -
+             truth(3'000'000).translation())
+                .norm(),
+            0.005);
+}

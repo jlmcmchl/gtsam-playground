@@ -24,13 +24,35 @@
 
 #include "localizer.h"
 
+#include <cmath>
+
 #include "TagModel.h"
 #include "gtsam/nonlinear/Expression.h"
 
 using namespace gtsam;
+using symbol_shorthand::S;
 using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
+
+// Odometry translation scale: prior around 1 at Reset, then a new key every
+// period, linked by a random walk of kScaleWalkPerSqrtSec. The scale is only
+// observable while driving with tags in view; otherwise it just holds.
+// ponytail: one scalar for all directions. Direction-dependent bias (carpet
+// nap) only gets its average; a per-axis scale is the upgrade if that bites.
+constexpr double kScalePriorSigma = 0.1;
+constexpr double kScaleWalkPerSqrtSec = 0.01;
+constexpr uint64_t kScaleKeyPeriodUs = 1'000'000;
+
+// odometry step with its translation multiplied by s; rotation (gyro) is kept
+static Pose3 ScaleTranslation(const Pose3 &delta, double s,
+                              OptionalJacobian<6, 1> H = {}) {
+  if (H) {
+    // d/ds of the translation, in the scaled pose's own frame
+    *H << Vector3::Zero(), delta.rotation().unrotate(delta.translation());
+  }
+  return Pose3(delta.rotation(), s * delta.translation());
+}
 
 Localizer::Localizer() {
   ISAM2Params parameters;
@@ -74,6 +96,13 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   newTimestamps[currStateIdx] = timeUs;
 
   wTb_latest = wTr;
+
+  currScaleKey = S(timeUs);
+  currScaleTimeUs = timeUs;
+  scale_latest = 1.0;
+  graph.addPrior(currScaleKey, 1.0, noiseModel::Isotropic::Sigma(1, kScalePriorSigma));
+  currentEstimate.insert(currScaleKey, 1.0);
+  newTimestamps[currScaleKey] = timeUs;
 }
 
 void Localizer::AddOdometry(OdometryObservation odom) {
@@ -89,12 +118,32 @@ void Localizer::AddOdometry(OdometryObservation odom) {
     return;
   }
 
-  // Add an odometry pose delta from our last state to our new one
-  graph.emplace_shared<BetweenFactor<Pose3>>(currStateIdx, newStateIdx,
-                                             poseDelta, odometryNoise);
+  if (timeUs >= currScaleTimeUs + kScaleKeyPeriodUs) {
+    const Key newScaleKey = S(timeUs);
+    const double dtSec = (timeUs - currScaleTimeUs) * 1e-6;
+    graph.emplace_shared<BetweenFactor<double>>(
+        currScaleKey, newScaleKey, 0.0,
+        noiseModel::Isotropic::Sigma(1, kScaleWalkPerSqrtSec * std::sqrt(dtSec)));
+    currentEstimate.insert(newScaleKey, scale_latest);
+    newTimestamps[newScaleKey] = timeUs;
+    currScaleKey = newScaleKey;
+    currScaleTimeUs = timeUs;
+  }
+
+  // Odometry factor from our last state to our new one: their relative pose
+  // should match the reported step with its translation scaled.
+  const Pose3_ scaledDelta(
+      [poseDelta](const double &s, OptionalJacobian<6, 1> H) {
+        return ScaleTranslation(poseDelta, s, H);
+      },
+      Double_(currScaleKey));
+  graph.addExpressionFactor(
+      between(scaledDelta, between(Pose3_(currStateIdx), Pose3_(newStateIdx))),
+      Pose3(), odometryNoise);
 
   // And get initial guess just by composing previous pose
-  wTb_latest = wTb_latest.transformPoseFrom(poseDelta);
+  wTb_latest =
+      wTb_latest.transformPoseFrom(ScaleTranslation(poseDelta, scale_latest));
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
   } catch (const std::exception &e) {
@@ -249,6 +298,7 @@ void Localizer::Optimize() {
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors
   wTb_latest = smootherISAM2.calculateEstimate<Pose3>(currStateIdx);
+  scale_latest = smootherISAM2.calculateEstimate<double>(currScaleKey);
 }
 
 Matrix Localizer::GetLatestMarginals() const {

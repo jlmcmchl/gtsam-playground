@@ -75,6 +75,8 @@ public:
   inline uint64_t GetLastOdomTime() const { return latestOdomTime; }
 
   inline const gtsam::Pose3 GetLatestWorldToBody() const { return wTb_latest; }
+  // Estimated odometry translation scale: true travel = scale * reported.
+  inline double GetLatestOdomScale() const { return scale_latest; }
 
   gtsam::Matrix GetLatestMarginals() const;
   // standard deviations on rx ry rz tx ty tz
@@ -105,6 +107,12 @@ protected:
   // Current "tip" world->body estimate
   gtsam::Pose3 wTb_latest;
   uint64_t latestOdomTime;
+
+  // Odometry translation scale (wheel wear, tread). One key per
+  // kScaleKeyPeriodUs, chained by a random walk; S(time of first use).
+  Key currScaleKey;
+  uint64_t currScaleTimeUs;
+  double scale_latest = 1.0;
 
   // keep track of our current state. State is encoded as X(uS since epoch).
   // the Key class uses the lower 56 bits for the index, and top 8 for symbol

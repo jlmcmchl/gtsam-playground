@@ -55,6 +55,9 @@ DataPublisher::DataPublisher(std::string rootTable,
                         .sendAll = true,
                         .keepDuplicates = true,
                     })),
+      odomScalePub(wpi::nt::NetworkTableInstance::GetDefault()
+                       .GetDoubleTopic(rootTable + "/output/odom_scale")
+                       .Publish()),
       readyToOptimizePub(
           wpi::nt::NetworkTableInstance::GetDefault()
               .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
@@ -90,6 +93,7 @@ void DataPublisher::Update() {
     std::vector<double> vec(mat.data(), mat.data() + mat.rows() * mat.cols());
     stdDevPub.Set(vec, time);
   }
+  odomScalePub.Set(localizer->GetLatestOdomScale(), time);
   {
     static int i;
     i++;
