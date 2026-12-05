@@ -32,6 +32,15 @@ using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
 
+// The robot drives on the floor: hold z/roll/pitch near 0 so they can't drift
+// during vision gaps and leak into x/y/yaw. Sigmas cover field tilt, bumps and
+// carpet (~1.5 deg, 5 cm); x/y/yaw are effectively free. Tangent order is
+// [rx ry rz tx ty tz] in the body frame.
+// ponytail: assumes a flat field and the robot frame on the floor; make it
+// config if a team's frame sits off the floor or the robot climbs ramps.
+static const SharedNoiseModel kPlanarNoise = noiseModel::Diagonal::Sigmas(
+    (Vector6() << 0.025, 0.025, 1e3, 1e3, 1e3, 0.05).finished());
+
 Localizer::Localizer() {
   ISAM2Params parameters;
   // parameters.relinearizeThreshold = 0.01;
@@ -95,6 +104,13 @@ void Localizer::AddOdometry(OdometryObservation odom) {
 
   // And get initial guess just by composing previous pose
   wTb_latest = wTb_latest.transformPoseFrom(poseDelta);
+
+  // Planar prior centered on the guess's x/y/yaw (which it barely constrains),
+  // so its error is small and the body-frame rx/ry/tz read as roll/pitch/z.
+  graph.addPrior(newStateIdx,
+                 Pose3(Rot3::Rz(wTb_latest.rotation().yaw()),
+                       Point3(wTb_latest.x(), wTb_latest.y(), 0)),
+                 kPlanarNoise);
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
   } catch (const std::exception &e) {
