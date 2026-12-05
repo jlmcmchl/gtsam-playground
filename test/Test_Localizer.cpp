@@ -179,6 +179,9 @@ TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
   // between the newest smoother state and a pending one
   ASSERT_TRUE(localizer.AddTagObservation(observe(440'000)));
   localizer.AddOdometry({600'000, step, odomNoise});
+  // a repeated timestamp is ignored: it must not tie the state to itself or
+  // replace the step the next frame interpolates along
+  localizer.AddOdometry({600'000, step, odomNoise});
   // bracketed by two pending states
   ASSERT_TRUE(localizer.AddTagObservation(observe(540'000)));
   // exact hit on a state

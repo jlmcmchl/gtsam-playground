@@ -67,6 +67,7 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   newTimestamps.clear();
   factorsToRemove.clear();
   odomDeltaInto.clear();
+  warnedSnapping = false;
 
   graph.addPrior(currStateIdx, wTr, noise);
   currentEstimate.insert(currStateIdx, wTr);
@@ -81,6 +82,12 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   uint64_t timeUs = odom.timeUs;
 
   Key newStateIdx = X(timeUs);
+  if (newStateIdx == currStateIdx) {
+    // A twist over zero time can't be a factor (it would tie the state to
+    // itself), and recording it would overwrite the real step into this state.
+    fmt::println("Odometry repeats time {} - skipping", timeUs);
+    return;
+  }
 
   // Add an odometry pose delta from our last state to our new one
   graph.emplace_shared<BetweenFactor<Pose3>>(currStateIdx, newStateIdx,
@@ -136,6 +143,8 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 
   // Find the states bracketing this time, lower <= t < upper. Smoother and
   // pending states together form one timeline; keys sort by time.
+  // A lower state always exists: frames older than the smoother were rejected
+  // above.
   Key lower = 0, upper = 0;
   for (const FixedLagSmoother::KeyTimestampMap *m :
        {&isamTimestamps, &std::as_const(newTimestamps)}) {
@@ -144,10 +153,6 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
       upper = after->first;
     if (after != m->begin() && std::prev(after)->first > lower)
       lower = std::prev(after)->first;
-  }
-  if (lower == 0) {
-    fmt::println("No state before time {} - skipping", timeUs);
-    return false;
   }
 
   // Attach to the lower state with a constant offset interpolated along the
@@ -167,12 +172,11 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
       const double alpha = (timeUs - tLower) / (tUpper - tLower);
       lowerTobs = Pose3::Expmap(alpha * Pose3::Logmap(delta->second.second));
     } else {
-      static bool warned = false;
-      if (!warned) {
+      if (!warnedSnapping) {
         fmt::println("No odometry delta into {}; snapping vision to nearest "
                      "state",
                      Symbol(upper).index());
-        warned = true;
+        warnedSnapping = true;
       }
       if (tUpper - timeUs < timeUs - tLower)
         attachKey = upper;

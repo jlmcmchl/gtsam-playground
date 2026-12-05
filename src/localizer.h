@@ -32,6 +32,7 @@
 #include <gtsam/nonlinear/IncrementalFixedLagSmoother.h>
 
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <frc/geometry/Pose3d.h>
@@ -93,6 +94,8 @@ protected:
   // Odometry delta leading into each state: key -> (previous key, prevTkey).
   // Used to interpolate vision observations between odometry states.
   std::map<Key, std::pair<Key, gtsam::Pose3>> odomDeltaInto{};
+  // Whether we've logged falling back to nearest-state snapping since Reset()
+  bool warnedSnapping = false;
 
   // ISAM-backed fixed-lag smoother. Will marginalize out states older then a
   // given lag.
