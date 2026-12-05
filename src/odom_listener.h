@@ -26,12 +26,14 @@
 
 #include <gtsam/linear/NoiseModel.h>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <wpi/math/geometry/Pose3d.hpp>
 #include <wpi/math/geometry/Twist3d.hpp>
+#include <wpi/nt/DoubleTopic.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
 
@@ -52,6 +54,10 @@ public:
 
 private:
   wpi::nt::StructSubscriber<wpi::math::Twist3d> odomSub;
+  // Optional: robot-side slip detector's translation noise multiplier per
+  // odom step, keyed by the twist's NT timestamp
+  wpi::nt::DoubleSubscriber slipSub;
+  std::map<int64_t, double> slipScales;
 
   LocalizerConfig config;
   ::gtsam::SharedNoiseModel priorNoise;

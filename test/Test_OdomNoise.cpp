@@ -158,6 +158,39 @@ TEST(OdomNoiseTest, ListenerUsesPerTwistNoise) {
   EXPECT_NEAR(obs[1].poseDelta.x(), 0.08, 1e-3);
 }
 
+// The optional slip scale multiplies only the translation sigmas of the twist
+// with the same timestamp; twists without one keep their usual noise.
+TEST(OdomNoiseTest, SlipScaleInflatesTranslationOnly) {
+  auto c = WithCoeffs();
+  c.rootTableName = "/odom_slip_test";
+  OdomListener listener{c};
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  auto odom = inst.GetStructTopic<wpi::math::Twist3d>(c.rootTableName +
+                                                      "/input/odom_twist")
+                  .Publish({.sendAll = true, .keepDuplicates = true});
+  auto slip = inst.GetDoubleTopic(c.rootTableName + "/input/odom_slip_scale")
+                  .Publish({.sendAll = true, .keepDuplicates = true});
+  const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
+  slip.Set(10, 1000);
+  odom.Set(moving, 1000);
+  odom.Set(moving, 2000);
+  slip.Set(0.5, 3000); // below 1: ignored
+  odom.Set(moving, 3000);
+
+  auto obs = listener.Update();
+  ASSERT_EQ(obs.size(), 3u);
+  const auto sigmas = [](const OdometryObservation &o) {
+    return gtsam::Vector6(
+        std::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(o.odometryNoise)
+            ->sigmas());
+  };
+  gtsam::Vector6 expected = OdomSigmas(c, moving);
+  EXPECT_TRUE(gtsam::assert_equal(expected, sigmas(obs[1])));
+  EXPECT_TRUE(gtsam::assert_equal(expected, sigmas(obs[2])));
+  expected.tail<3>() *= 10;
+  EXPECT_TRUE(gtsam::assert_equal(expected, sigmas(obs[0])));
+}
+
 // Writes a config with `extra` spliced into a known-good one
 static std::string ConfigWith(const std::string &name,
                               const std::string &extra) {

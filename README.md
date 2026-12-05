@@ -95,6 +95,7 @@ Subscribers
 | {root}/{camera name}/input/robotTcam      | struct:Transform3d    | Current robot->camera transform                                                   |
 | {root}/{camera name}/input/cam_intrinsics | double[]              | Camera pinhole-only intrinsics, order must be [fx fy cx cy]                       |
 | {root}/input/odom_twist                   | struct:Twist3d        | Twist from the last timestamp to now                                              |
+| {root}/input/odom_slip_scale              | double                | Optional. Multiplies the translation noise of the twist with the same timestamp (values < 1 ignored). Set it before the twist; for robot-side slip/collision detection |
 
 Publishers
 

@@ -24,6 +24,7 @@
 
 #include "odom_listener.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <wpi/nt/NetworkTableInstance.hpp>
@@ -60,12 +61,24 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
+      slipSub(wpi::nt::NetworkTableInstance::GetDefault()
+                  .GetDoubleTopic(config.rootTableName + "/input/odom_slip_scale")
+                  .Subscribe(1.0, {
+                                      .pollStorage = 100,
+                                      .sendAll = true,
+                                      .keepDuplicates = true,
+                                  })),
       config(config), priorNoise(noiseModel::Diagonal::Sigmas(
                           // initial guess stdev: rad,rad,rad,m, m, m
                           (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
 
 std::vector<OdometryObservation> OdomListener::Update() {
   const auto odom = odomSub.ReadQueue();
+  // Read after the twists: the robot sets the scale before the twist, so every
+  // twist read above already has its scale queued
+  for (const auto &s : slipSub.ReadQueue()) {
+    slipScales[s.time] = s.value;
+  }
 
   std::vector<OdometryObservation> ret;
   ret.reserve(odom.size());
@@ -79,9 +92,21 @@ std::vector<OdometryObservation> OdomListener::Update() {
         twist.dz.to<double>();
     Pose3 odomPoseDelta = Pose3::Expmap(eigenTwist);
 
+    // Wheels slipping (as the robot sees it): trust this step's translation
+    // less. Rotation comes from the gyro and is left alone. No scale sent = 1.
+    // ponytail: matched on the exact timestamp; a scale published at another
+    // time is ignored
+    Vector6 sigmas = OdomSigmas(config, twist);
+    if (auto s = slipScales.find(o.time); s != slipScales.end()) {
+      sigmas.tail<3>() *= std::max(1.0, s->second);
+    }
     // NT timestamps are ns since WPILib 2027; the localizer keys on us
     ret.emplace_back(o.time / 1000, odomPoseDelta,
-                     noiseModel::Diagonal::Sigmas(OdomSigmas(config, twist)));
+                     noiseModel::Diagonal::Sigmas(sigmas));
+  }
+  if (!odom.empty()) {
+    slipScales.erase(slipScales.begin(),
+                     slipScales.upper_bound(odom.back().time));
   }
 
   return ret;
