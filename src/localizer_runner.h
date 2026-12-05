@@ -110,9 +110,15 @@ public:
     // localizer->Print("=========================\nAfter adding odometry
     // factors");
 
+    // A camera that isn't configured yet (no intrinsics or robotTcam) is
+    // skipped on its own; it must not hold back the other cameras or the
+    // odometry-only estimate. Its frames are dropped: without calibration
+    // they can't be used, and by the time it arrives they'd be stale.
     for (auto &cam : cameraListeners) {
-      bool ready = cam.ReadyToOptimize();
-      readyToOptimize &= ready;
+      if (!cam.ReadyToOptimize()) {
+        cam.DiscardQueued();
+        continue;
+      }
 
       if (readyToOptimize) {
         for (const auto &it : cam.Update()) {

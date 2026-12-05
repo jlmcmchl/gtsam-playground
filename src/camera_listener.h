@@ -58,7 +58,16 @@ public:
    */
   std::vector<CameraVisionObservation> Update();
 
+  /**
+   * Drop queued tag detections (used while this camera isn't ready)
+   */
+  void DiscardQueued();
+
 private:
+  // Whether we've already logged why this camera isn't ready, so the 10 ms
+  // loop doesn't repeat it
+  bool loggedNotReady = false;
+
   // Camera (pinhole) calibration coefficients
   std::optional<gtsam::Cal3_S2> cameraK;
   std::optional<cv::Mat> cameraK_cv;

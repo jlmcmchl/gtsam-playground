@@ -69,6 +69,16 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
       measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)) {}
 
 bool CameraListener::ReadyToOptimize() {
+  // Log only the first time in a row, the runner calls this every loop
+  auto notReady = [this](std::string_view why) {
+    if (!loggedNotReady) {
+      fmt::println("Camera {}: {}, ignoring its tags until it is set",
+                   config.subtableName, why);
+      loggedNotReady = true;
+    }
+    return false;
+  };
+
   // grab the latest camera cal
   const auto last_K = pinholeIntrinsicsSub.GetAtomic();
   // if not published, time will be zero
@@ -76,9 +86,7 @@ bool CameraListener::ReadyToOptimize() {
     // Update calibration!
     std::vector<double> K_ = last_K.value;
     if (K_.size() != 12) {
-      fmt::println("Camera {}: K of odd size {}?", config.subtableName,
-                   K_.size());
-      return false;
+      return notReady(fmt::format("K of odd size {}", K_.size()));
     }
     // assume order is [fx fy cx cy] from NT
     auto newK = Cal3_S2{K_[0], K_[1],
@@ -105,16 +113,14 @@ bool CameraListener::ReadyToOptimize() {
     }
   }
   if (!cameraK) {
-    fmt::println("Camera {}: no intrinsics set?", config.subtableName);
-    return false;
+    return notReady("no intrinsics set");
   }
 
   // grab the latest robot-cam transform
   const auto last_rTc = robotTcamSub.GetAtomic();
   // if not published, time will be zero
   if (last_rTc.time == 0) {
-    fmt::println("Camera {}: no robot-cam set?", config.subtableName);
-    return false;
+    return notReady("no robot-cam set");
   }
 
   robotTcamera =
@@ -129,8 +135,14 @@ bool CameraListener::ReadyToOptimize() {
       */
       * Pose3{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.0, 0, 0.0}};
 
+  if (loggedNotReady) {
+    fmt::println("Camera {}: ready", config.subtableName);
+    loggedNotReady = false;
+  }
   return cameraK && robotTcamera;
 }
+
+void CameraListener::DiscardQueued() { tagSub.ReadQueue(); }
 
 std::vector<CameraVisionObservation> CameraListener::Update() {
   const auto tags = tagSub.ReadQueue();
