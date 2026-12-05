@@ -74,7 +74,12 @@ void DataPublisher::Update() {
   }
 
   // localizer time is us; NT timestamps are ns since WPILib 2027
-  auto time = static_cast<int64_t>(localizer->GetLastOdomTime() * 1000);
+  // NT sends local ns as (ns - server offset) / 1000, truncated. Our µs is
+  // floor(local ns / 1000) and the offset isn't µs-aligned, so plain * 1000
+  // lands 1 µs before the odometry timestamp the robot sent. The last ns of the
+  // µs maps back to exactly that wire µs.
+  auto time =
+      static_cast<int64_t>(localizer->GetLastOdomTime()) * 1000 + 999;
   
   {
     auto est = localizer->GetLatestWorldToBody();
