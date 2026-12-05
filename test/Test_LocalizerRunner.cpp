@@ -50,20 +50,21 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
 
   auto readySub =
       inst.GetBooleanTopic(root + "/output/ready_to_optimize").Subscribe(false);
-  auto poseSub = inst.GetStructTopic<frc::Pose3d>(root + "/output/optimized_pose")
-                     .Subscribe({});
+  auto poseSub =
+      inst.GetStructTopic<frc::Pose3d>(root + "/output/optimized_pose")
+          .Subscribe({});
 
   auto intrinsics =
-      inst.GetDoubleArrayTopic(root + "/present/input/cam_intrinsics").Publish();
+      inst.GetDoubleArrayTopic(root + "/present/input/cam_intrinsics")
+          .Publish();
   auto robotTcam =
       inst.GetStructTopic<frc::Transform3d>(root + "/present/input/robotTcam")
           .Publish();
   auto prior =
       inst.GetStructTopic<frc::Pose3d>(root + "/input/pose_initial_guess")
           .Publish();
-  auto odom =
-      inst.GetStructTopic<frc::Twist3d>(root + "/input/odom_twist")
-          .Publish({.keepDuplicates = true});
+  auto odom = inst.GetStructTopic<frc::Twist3d>(root + "/input/odom_twist")
+                  .Publish({.keepDuplicates = true});
 
   intrinsics.Set(
       std::vector<double>{700, 700, 480, 360, 0, 0, 0, 0, 0, 0, 0, 0});

@@ -94,8 +94,10 @@ bool CameraListener::ReadyToOptimize() {
                         K_[2], K_[3]};
     if (!cameraK || !cameraK->equals(newK, 1e-6)) {
       cameraK = newK;
-      if (cameraK_cv.has_value()) cameraK_cv->release();
-      if (distCoeffs_cv.has_value()) distCoeffs_cv->release();
+      if (cameraK_cv.has_value())
+        cameraK_cv->release();
+      if (distCoeffs_cv.has_value())
+        distCoeffs_cv->release();
 
       cameraK_cv = cv::Mat::zeros(3, 3, CV_64F);
       cameraK_cv->at<double>(0, 0) = K_[0]; // fx
@@ -104,9 +106,8 @@ bool CameraListener::ReadyToOptimize() {
       cameraK_cv->at<double>(1, 2) = K_[3]; // cy
       cameraK_cv->at<double>(2, 2) = 1.0;
 
-
       distCoeffs_cv = cv::Mat::zeros(8, 1, CV_64F);
-      for(int i = 0; i < 8; i++) {
+      for (int i = 0; i < 8; i++) {
         distCoeffs_cv->at<double>(i, 0) = K_[4 + i];
       }
       cameraK->print("New camera calibration");
@@ -159,14 +160,17 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
       cvCornersIn.reserve(4);
       for (const auto &c : t.corners) {
         // fmt::println("ID: {}, Corner: {}, {}", t.id, c.first, c.second);
-        cvCornersIn.emplace_back(std::move(cv::Point2f{(float)c.first, (float)c.second}));
+        cvCornersIn.emplace_back(
+            std::move(cv::Point2f{(float)c.first, (float)c.second}));
       }
       // undistort the corners
-      if(!cameraK_cv.has_value() || !distCoeffs_cv.has_value()) {
-        fmt::println("Camera {}: no camera calibration set?", config.subtableName);
+      if (!cameraK_cv.has_value() || !distCoeffs_cv.has_value()) {
+        fmt::println("Camera {}: no camera calibration set?",
+                     config.subtableName);
         continue;
       }
-      cv::undistortImagePoints(cvCornersIn, cvCornersOut, *cameraK_cv, *distCoeffs_cv);
+      cv::undistortImagePoints(cvCornersIn, cvCornersOut, *cameraK_cv,
+                               *distCoeffs_cv);
       vector<Point2> cornersForGtsam;
       cornersForGtsam.reserve(4);
       for (const auto &c : cvCornersOut) {
