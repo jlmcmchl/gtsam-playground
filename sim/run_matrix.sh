@@ -29,7 +29,7 @@ export NODE=${NODE:-$PWD/../build/bin/gtsam-node} JAR=$PWD/build/libs/sim.jar LI
 run_one() {  # args: index scenario noise seed
   # NT4 on this port. Clear of 5810 (every sim binds it briefly at startup) and of
   # macOS services such as AirPlay (5000, 7000) and screen sharing (5900)
-  local port=$((20000 + 2 * $1)) tag
+  local port=$((${PORT_BASE:-20000} + 2 * $1)) tag
   tag="$(echo "$2" | tr A-Z a-z)_${3//,/+}_s$4"
   # Background jobs of a non-interactive shell ignore SIGINT, so on Ctrl-C (or any exit) stop the
   # node and sim here. A node left running would join a later sweep's run on this port.
