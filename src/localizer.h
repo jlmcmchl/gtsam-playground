@@ -27,11 +27,12 @@
 #include <gtsam/geometry/Cal3_S2.h>
 #include <gtsam/geometry/PinholeCamera.h>
 #include <gtsam/nonlinear/ExpressionFactorGraph.h>
+#include <gtsam/nonlinear/IncrementalFixedLagSmoother.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/SmartProjectionPoseFactor.h>
-#include <gtsam/nonlinear/IncrementalFixedLagSmoother.h>
 
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <frc/geometry/Pose3d.h>
@@ -81,15 +82,6 @@ public:
   const std::vector<frc::Pose3d> GetPoseHistory() const;
 
 protected:
-  /**
-   * If a given time is fully within the smoother history, find or interplate a
-   * key for it
-   */
-  Key InsertIntoSmoother(Key lower, Key upper, Key newKey, double newTime,
-                         gtsam::SharedNoiseModel odometryNoise);
-
-  Key GetOrInsertKey(Key newKey, double time);
-
   // New factor graph to add to our smoother at the next call to Optimize()
   gtsam::ExpressionFactorGraph graph{};
   // New inital guesses to add to our smoother at the next call to Optimize()
@@ -99,9 +91,11 @@ protected:
   // Factors to delete
   gtsam::FactorIndices factorsToRemove{};
 
-  // Log of old twists
-  // typedef std::map<Key, gtsam::Pose3> KeyPoseDeltaMap;
-  // KeyPoseDeltaMap twistsFromPreviousKey{};
+  // Odometry delta leading into each state: key -> (previous key, prevTkey).
+  // Used to interpolate vision observations between odometry states.
+  std::map<Key, std::pair<Key, gtsam::Pose3>> odomDeltaInto{};
+  // Whether we've logged falling back to nearest-state snapping since Reset()
+  bool warnedSnapping = false;
 
   // ISAM-backed fixed-lag smoother. Will marginalize out states older then a
   // given lag.

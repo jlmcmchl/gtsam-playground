@@ -66,7 +66,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   currentEstimate.clear();
   newTimestamps.clear();
   factorsToRemove.clear();
-  // twistsFromPreviousKey.clear();
+  odomDeltaInto.clear();
+  warnedSnapping = false;
 
   graph.addPrior(currStateIdx, wTr, noise);
   currentEstimate.insert(currStateIdx, wTr);
@@ -81,6 +82,12 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   uint64_t timeUs = odom.timeUs;
 
   Key newStateIdx = X(timeUs);
+  if (newStateIdx == currStateIdx) {
+    // A twist over zero time can't be a factor (it would tie the state to
+    // itself), and recording it would overwrite the real step into this state.
+    fmt::println("Odometry repeats time {} - skipping", timeUs);
+    return;
+  }
 
   // Add an odometry pose delta from our last state to our new one
   graph.emplace_shared<BetweenFactor<Pose3>>(currStateIdx, newStateIdx,
@@ -90,93 +97,16 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   wTb_latest = wTb_latest.transformPoseFrom(poseDelta);
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
-  } catch (const std::exception& e) {
-    fmt::println("Error inserting new state. Key: {}, Time: {}, Error: {}", newStateIdx, timeUs, e.what());
+  } catch (const std::exception &e) {
+    fmt::println("Error inserting new state. Key: {}, Time: {}, Error: {}",
+                 newStateIdx, timeUs, e.what());
   }
 
   newTimestamps[newStateIdx] = timeUs;
-  // twistsFromPreviousKey[newStateIdx] = poseDelta;
+  odomDeltaInto[newStateIdx] = {currStateIdx, poseDelta};
   latestOdomTime = timeUs;
 
   currStateIdx = newStateIdx;
-}
-
-using KeyTimeConstIt = FixedLagSmoother::KeyTimestampMap::const_iterator;
-static KeyTimeConstIt FindCloser(KeyTimeConstIt left, KeyTimeConstIt right,
-                                 double time) {
-  double deltaLeft = time - left->second;
-  double deltaRight = right->second - time;
-  if (deltaLeft < deltaRight) {
-    return left;
-  } else {
-    return right;
-  }
-}
-
-// yeah this entire function was rewritten by gemini (in part) to fix the case where vision timestamp == odom timestamp. this seems to do the same thing reading it carefully (and appears to) and is more readable sooo
-Key Localizer::GetOrInsertKey(Key newKey, double time) {
-  using KeyTimeMap = FixedLagSmoother::KeyTimestampMap;
-  const auto &isamTimestamps = smootherISAM2.timestamps();
-
-  // --- 1. Pre-checks for immediate failure ---
-  if (isamTimestamps.empty()) {
-    fmt::println("GetOrInsertKey: Failed for time {}. Reason: iSAM history is empty.", time);
-    return 0;
-  }
-
-  const auto &isamEntryAfter = isamTimestamps.upper_bound(newKey);
-  if (isamEntryAfter == isamTimestamps.begin()) {
-    fmt::println("GetOrInsertKey: Failed for time {}. Reason: Time is before oldest iSAM state ({}).", time, isamTimestamps.begin()->second);
-    return 0;
-  }
-  const auto &isamEntryBefore = std::prev(isamEntryAfter);
-
-  // --- 2. Search for the key in valid time regions ---
-
-  // Case A: Time is bracketed by two states within the main iSAM graph.
-  if (isamEntryAfter != isamTimestamps.end() && isamEntryBefore->second <= time) {
-    return FindCloser(isamEntryBefore, isamEntryAfter, time)->first;
-  }
-
-  // Case B: Time is bracketed by two states in the `newTimestamps` map.
-  if (!newTimestamps.empty()) {
-    auto notAddedAfter = newTimestamps.upper_bound(newKey);
-    if (notAddedAfter != newTimestamps.begin()) {
-      auto notAddedBefore = std::prev(notAddedAfter);
-      if (notAddedAfter != newTimestamps.end() && notAddedBefore->second <= time) {
-        return FindCloser(notAddedBefore, notAddedAfter, time)->first;
-      }
-    }
-  }
-
-  // Case C: Time falls in the "gap" between the last iSAM state and the first new state.
-  if (!newTimestamps.empty()) {
-    if (time >= isamEntryBefore->second && time < newTimestamps.begin()->second) {
-      return FindCloser(isamEntryBefore, newTimestamps.begin(), time)->first;
-    }
-  }
-
-  // --- 3. If no key was found, diagnose and report the failure ---
-  double latestKnownTime = newTimestamps.empty() ? isamEntryBefore->second : newTimestamps.rbegin()->second;
-  if (time > latestKnownTime) {
-    fmt::println("GetOrInsertKey: Failed for time {}. Reason: Time is after latest known state ({}).", time, latestKnownTime);
-    return 0;
-  }
-
-  // If we reach here, it's a logic error. wtf is going on if this happens
-  fmt::println("GetOrInsertKey: Unhandled case for time {}. sad", time);
-  fmt::println("  - iSAM state before: {}", isamEntryBefore->second);
-  if (isamEntryAfter != isamTimestamps.end()) {
-    fmt::println("  - iSAM state after:  {}", isamEntryAfter->second);
-  } else {
-    fmt::println("  - iSAM state after:  (end of history)");
-  }
-  if (!newTimestamps.empty()) {
-    fmt::println("  - New states range:  [{}, {}]", newTimestamps.begin()->second, newTimestamps.rbegin()->second);
-  } else {
-    fmt::println("  - New states:        (empty)");
-  }
-  throw std::logic_error("wtf");
 }
 
 bool Localizer::AddTagObservation(CameraVisionObservation obs) {
@@ -212,19 +142,54 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 
   Key newKey = X(timeUs);
 
-  // Find where we should attach our new factors to
-  Key stateAtTime = GetOrInsertKey(newKey, timeUs);
-  if (stateAtTime == 0) {
-    fmt::println("Key not found - skipping");
-    return false;
+  // Find the states bracketing this time, lower <= t < upper. Smoother and
+  // pending states together form one timeline; keys sort by time.
+  // A lower state always exists: frames older than the smoother were rejected
+  // above.
+  Key lower = 0, upper = 0;
+  for (const FixedLagSmoother::KeyTimestampMap *m :
+       {&isamTimestamps, &std::as_const(newTimestamps)}) {
+    auto after = m->upper_bound(newKey);
+    if (after != m->end() && (upper == 0 || after->first < upper))
+      upper = after->first;
+    if (after != m->begin() && std::prev(after)->first > lower)
+      lower = std::prev(after)->first;
   }
+
+  // Attach to the lower state with a constant offset interpolated along the
+  // odometry delta to the upper state.
+  // ponytail: sub-interval odom noise not modeled; insert a real state if it
+  // ever matters.
+  Key attachKey = lower;
+  Pose3 lowerTobs;
+  if (lower != newKey) {
+    if (upper == 0) {
+      fmt::println("Time {} is after latest state - skipping", timeUs);
+      return false;
+    }
+    const double tLower = Symbol(lower).index(), tUpper = Symbol(upper).index();
+    auto delta = odomDeltaInto.find(upper);
+    if (delta != odomDeltaInto.end() && delta->second.first == lower) {
+      const double alpha = (timeUs - tLower) / (tUpper - tLower);
+      lowerTobs = Pose3::Expmap(alpha * Pose3::Logmap(delta->second.second));
+    } else {
+      if (!warnedSnapping) {
+        fmt::println("No odometry delta into {}; snapping vision to nearest "
+                     "state",
+                     Symbol(upper).index());
+        warnedSnapping = true;
+      }
+      if (tUpper - timeUs < timeUs - tLower)
+        attachKey = upper;
+    }
+  }
+  const Pose3_ worldTbody_fac(Pose3_(attachKey), &Pose3::transformPoseFrom,
+                              Pose3_(lowerTobs));
 
   for (size_t i = 0; i < NUM_CORNERS; i++) {
     // corner in image space
     Point2 measurement = corners[i];
 
-    // current world->body pose
-    const Pose3_ worldTbody_fac(stateAtTime);
     const auto prediction = PredictLandmarkImageLocation(
         worldTbody_fac, robotTcamera, cameraCal, worldPcorners[i]);
 
@@ -238,9 +203,9 @@ void Localizer::Optimize() {
   // graph.print("New factors: ");
   // currentEstimate.print("New estimates: ");
 
-
   // {
-  //   // Cull old vision measurements. Our times are ordered by key, which just so happens to be X(timestamp, us)
+  //   // Cull old vision measurements. Our times are ordered by key, which
+  //   // just so happens to be X(timestamp, us)
   //   auto MAX_AGE = 30 * 1'000'000;
   //   auto min_time = currStateIdx - MAX_AGE;
   //   auto min_time_it = keyToTimestamp.lower_bound(min_time);
@@ -261,6 +226,13 @@ void Localizer::Optimize() {
   currentEstimate.clear();
   newTimestamps.clear();
   factorsToRemove.clear();
+
+  // Drop odometry deltas for states the smoother has marginalized out
+  const auto &isamTimestamps = smootherISAM2.timestamps();
+  if (!isamTimestamps.empty())
+    odomDeltaInto.erase(
+        odomDeltaInto.begin(),
+        odomDeltaInto.lower_bound(isamTimestamps.begin()->first));
 
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors
