@@ -8,11 +8,10 @@ Usage: build_report.py SWEEP_DIR   (writes SWEEP_DIR/report.html)
 Needs SWEEP_DIR/summary.csv (from run_matrix.sh) and the .wpilog files.
 """
 import csv
-import subprocess
 import json
 import math
 import os
-import sys
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 from analyze import load

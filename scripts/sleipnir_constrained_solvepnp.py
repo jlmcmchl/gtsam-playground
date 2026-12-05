@@ -1,6 +1,6 @@
-from jormungandr.autodiff import Gradient, VariableMatrix, Variable, sin, cos
-from jormungandr.optimization import OptimizationProblem
 import numpy as np
+from jormungandr.autodiff import VariableMatrix, cos, sin
+from jormungandr.optimization import OptimizationProblem
 
 problem = OptimizationProblem()
 

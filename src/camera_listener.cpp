@@ -50,7 +50,8 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                             })),
       robotTcamSub(wpi::nt::NetworkTableInstance::GetDefault()
                        .GetStructTopic<wpi::math::Transform3d>(
-                           rootTable + wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                           rootTable +
+                           wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                            config.subtableName + "/input/robotTcam")
                        .Subscribe({},
                                   {

@@ -33,7 +33,8 @@
 using std::vector;
 using namespace gtsam;
 
-Vector6 OdomSigmas(const LocalizerConfig &config, const wpi::math::Twist3d &twist) {
+Vector6 OdomSigmas(const LocalizerConfig &config,
+                   const wpi::math::Twist3d &twist) {
   const double angle = std::hypot(twist.rx.to<double>(), twist.ry.to<double>(),
                                   twist.rz.to<double>());
   const double dist = std::hypot(twist.dx.to<double>(), twist.dy.to<double>(),
@@ -52,7 +53,7 @@ Vector6 OdomSigmas(const LocalizerConfig &config, const wpi::math::Twist3d &twis
 OdomListener::OdomListener(LocalizerConfig config)
     : odomSub(wpi::nt::NetworkTableInstance::GetDefault()
                   .GetStructTopic<wpi::math::Twist3d>(config.rootTableName +
-                                                "/input/odom_twist")
+                                                      "/input/odom_twist")
                   .Subscribe({},
                              {
                                  .pollStorage = 100,

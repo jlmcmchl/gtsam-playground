@@ -33,7 +33,7 @@ ConfigListener::ConfigListener(LocalizerConfig config)
       initialGuessSub(
           wpi::nt::NetworkTableInstance::GetDefault()
               .GetStructTopic<wpi::math::Pose3d>(config.rootTableName +
-                                           "/input/pose_initial_guess")
+                                                 "/input/pose_initial_guess")
               .Subscribe({}, {
                                  .pollStorage = 1,
                                  .sendAll = true,

@@ -35,13 +35,13 @@ using namespace gtsam;
 DataPublisher::DataPublisher(std::string rootTable,
                              std::shared_ptr<Localizer> localizer_)
     : localizer(localizer_),
-      optimizedPosePub(
-          wpi::nt::NetworkTableInstance::GetDefault()
-              .GetStructTopic<wpi::math::Pose3d>(rootTable + "/output/optimized_pose")
-              .Publish({
-                  .sendAll = true,
-                  .keepDuplicates = true,
-              })),
+      optimizedPosePub(wpi::nt::NetworkTableInstance::GetDefault()
+                           .GetStructTopic<wpi::math::Pose3d>(
+                               rootTable + "/output/optimized_pose")
+                           .Publish({
+                               .sendAll = true,
+                               .keepDuplicates = true,
+                           })),
       trajectoryHistoryPub(wpi::nt::NetworkTableInstance::GetDefault()
                                .GetStructArrayTopic<wpi::math::Pose3d>(
                                    rootTable + "/output/optimized_traj")
@@ -55,18 +55,19 @@ DataPublisher::DataPublisher(std::string rootTable,
                         .sendAll = true,
                         .keepDuplicates = true,
                     })),
-      readyToOptimizePub(wpi::nt::NetworkTableInstance::GetDefault()
-                    .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
-                    .Publish({
-                      .sendAll = true,
-                      .keepDuplicates = true,
-                    })),
+      readyToOptimizePub(
+          wpi::nt::NetworkTableInstance::GetDefault()
+              .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
+              .Publish({
+                  .sendAll = true,
+                  .keepDuplicates = true,
+              })),
       hadIssuePub(wpi::nt::NetworkTableInstance::GetDefault()
-                    .GetBooleanTopic(rootTable + "/output/had_issue")
-                    .Publish({
-                      .sendAll = true,
-                      .keepDuplicates = true,
-                    })) {}
+                      .GetBooleanTopic(rootTable + "/output/had_issue")
+                      .Publish({
+                          .sendAll = true,
+                          .keepDuplicates = true,
+                      })) {}
 
 void DataPublisher::Update() {
   if (!localizer) {
@@ -78,9 +79,8 @@ void DataPublisher::Update() {
   // floor(local ns / 1000) and the offset isn't µs-aligned, so plain * 1000
   // lands 1 µs before the odometry timestamp the robot sent. The last ns of the
   // µs maps back to exactly that wire µs.
-  auto time =
-      static_cast<int64_t>(localizer->GetLastOdomTime()) * 1000 + 999;
-  
+  auto time = static_cast<int64_t>(localizer->GetLastOdomTime()) * 1000 + 999;
+
   {
     auto est = localizer->GetLatestWorldToBody();
     optimizedPosePub.Set(GtsamToFrcPose3d(est), time);

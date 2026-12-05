@@ -85,11 +85,10 @@ LocalizerConfig ParseConfig(std::string_view path) {
   wpi::util::json json =
       wpi::util::json::parse_or_throw({chars.data(), chars.size()});
 
-  LocalizerConfig config{
-      .rootTableName = json.at("rootTableName").get_string(),
-      .ntServerURI = json.at("ntServerURI").get_string(),
-      .rotNoise = ToArray3(json.at("rotNoise")),
-      .transNoise = ToArray3(json.at("transNoise"))};
+  LocalizerConfig config{.rootTableName = json.at("rootTableName").get_string(),
+                         .ntServerURI = json.at("ntServerURI").get_string(),
+                         .rotNoise = ToArray3(json.at("rotNoise")),
+                         .transNoise = ToArray3(json.at("transNoise"))};
   for (const auto &camera : json.at("cameras").get_array()) {
     config.cameras.push_back(camera.get<CameraConfig>());
   }

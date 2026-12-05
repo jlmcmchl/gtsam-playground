@@ -30,10 +30,10 @@
 #include <string>
 
 #include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
-#include <wpi/nt/BooleanTopic.hpp>
 
 #include "TagDetectionStruct.h"
 #include "config.h"

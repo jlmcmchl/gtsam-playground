@@ -40,25 +40,26 @@ template <> struct WPILIB_DLLEXPORT wpi::util::Struct<TagDetection> {
   }
 
   static TagDetection Unpack(std::span<const uint8_t> data) {
-    return TagDetection{wpi::util::UnpackStruct<int32_t, 0>(data),
-                        {
-                            {
-                                wpi::util::UnpackStruct<double, 4 + 8 * 0>(data),
-                                wpi::util::UnpackStruct<double, 4 + 8 * 1>(data),
-                            },
-                            {
-                                wpi::util::UnpackStruct<double, 4 + 8 * 2>(data),
-                                wpi::util::UnpackStruct<double, 4 + 8 * 3>(data),
-                            },
-                            {
-                                wpi::util::UnpackStruct<double, 4 + 8 * 4>(data),
-                                wpi::util::UnpackStruct<double, 4 + 8 * 5>(data),
-                            },
-                            {
-                                wpi::util::UnpackStruct<double, 4 + 8 * 6>(data),
-                                wpi::util::UnpackStruct<double, 4 + 8 * 7>(data),
-                            },
-                        }};
+    return TagDetection{
+        wpi::util::UnpackStruct<int32_t, 0>(data),
+        {
+            {
+                wpi::util::UnpackStruct<double, 4 + 8 * 0>(data),
+                wpi::util::UnpackStruct<double, 4 + 8 * 1>(data),
+            },
+            {
+                wpi::util::UnpackStruct<double, 4 + 8 * 2>(data),
+                wpi::util::UnpackStruct<double, 4 + 8 * 3>(data),
+            },
+            {
+                wpi::util::UnpackStruct<double, 4 + 8 * 4>(data),
+                wpi::util::UnpackStruct<double, 4 + 8 * 5>(data),
+            },
+            {
+                wpi::util::UnpackStruct<double, 4 + 8 * 6>(data),
+                wpi::util::UnpackStruct<double, 4 + 8 * 7>(data),
+            },
+        }};
   }
 
   static void Pack(std::span<uint8_t> data, const TagDetection &value) {

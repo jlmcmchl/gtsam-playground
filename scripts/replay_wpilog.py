@@ -1,19 +1,14 @@
 import re
 from time import sleep
-from typing import List
+
 from wpiutil.log import *
-import struct
 
 wpilog = DataLogReader(
     # "/home/matt/Documents/GitHub/gtsam-playground/data/factor_graph_reference_1.wpilog"
     "/home/matt/Downloads/harry-gtsam-data/Log_24-04-20_08-56-21_e2_sim.wpilog"
 )
 
-from dataclasses import dataclass
-from photonlibpy.photonPipelineResult import PhotonPipelineResult
-from photonlibpy.packet import Packet
-from wpimath.geometry import Translation2d
-from ntcore import GenericPublisher, NetworkTableInstance, Value, _now
+from ntcore import GenericPublisher, NetworkTableInstance, _now
 
 NetworkTableInstance.getDefault().stopClient()
 NetworkTableInstance.getDefault().startServer()

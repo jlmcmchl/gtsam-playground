@@ -27,8 +27,8 @@
 #include <fstream>
 #include <string>
 
-#include <wpi/math/geometry/struct/Twist3dStruct.hpp>
 #include <gtest/gtest.h>
+#include <wpi/math/geometry/struct/Twist3dStruct.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 
 #include "config.h"
@@ -51,10 +51,10 @@ static LocalizerConfig WithCoeffs() {
   return c;
 }
 
-static wpi::math::Twist3d Twist(double dx, double dy, double dz, double rx, double ry,
-                          double rz) {
+static wpi::math::Twist3d Twist(double dx, double dy, double dz, double rx,
+                                double ry, double rz) {
   return wpi::math::Twist3d{meter_t{dx},  meter_t{dy},  meter_t{dz},
-                      radian_t{rx}, radian_t{ry}, radian_t{rz}};
+                            radian_t{rx}, radian_t{ry}, radian_t{rz}};
 }
 
 static void ExpectFloor(const LocalizerConfig &c, const gtsam::Vector6 &s) {
@@ -136,10 +136,10 @@ TEST(OdomNoiseTest, ListenerUsesPerTwistNoise) {
   auto c = WithCoeffs();
   c.rootTableName = "/odom_noise_test";
   OdomListener listener{c};
-  auto pub =
-      wpi::nt::NetworkTableInstance::GetDefault()
-          .GetStructTopic<wpi::math::Twist3d>(c.rootTableName + "/input/odom_twist")
-          .Publish({.sendAll = true, .keepDuplicates = true});
+  auto pub = wpi::nt::NetworkTableInstance::GetDefault()
+                 .GetStructTopic<wpi::math::Twist3d>(c.rootTableName +
+                                                     "/input/odom_twist")
+                 .Publish({.sendAll = true, .keepDuplicates = true});
   const auto still = Twist(0, 0, 0, 0, 0, 0);
   const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
   pub.Set(still, 1000);
