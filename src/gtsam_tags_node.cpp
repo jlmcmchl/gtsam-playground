@@ -190,7 +190,10 @@ int main(int argc, char **argv) {
   nt::NetworkTableInstance inst = nt::NetworkTableInstance::GetDefault();
 
   inst.StopServer();
-  inst.SetServer(config.ntServerURI.c_str());
+  // GTSAM_NT_PORT overrides the server port (0 = default), e.g. to run several
+  // sim + node pairs side by side
+  const char *portEnv = std::getenv("GTSAM_NT_PORT");
+  inst.SetServer(config.ntServerURI.c_str(), portEnv ? std::atoi(portEnv) : 0);
   inst.StartClient4("gtsam-meme");
   auto loopTimeMeasuredPub = inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms").Publish({ .sendAll = true });
   auto loopTime = std::chrono::milliseconds(10);
