@@ -24,15 +24,15 @@
 
 #include "config_listener.h"
 
-#include <networktables/NetworkTableInstance.h>
+#include <wpi/nt/NetworkTableInstance.hpp>
 
 ConfigListener::ConfigListener(LocalizerConfig config)
-    : layoutSub(nt::NetworkTableInstance::GetDefault()
+    : layoutSub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetStringTopic(config.rootTableName + "/input/tag_layout")
                     .Subscribe({}, {.pollStorage = 1})),
       initialGuessSub(
-          nt::NetworkTableInstance::GetDefault()
-              .GetStructTopic<frc::Pose3d>(config.rootTableName +
+          wpi::nt::NetworkTableInstance::GetDefault()
+              .GetStructTopic<wpi::math::Pose3d>(config.rootTableName +
                                            "/input/pose_initial_guess")
               .Subscribe({}, {
                                  .pollStorage = 1,
@@ -40,11 +40,20 @@ ConfigListener::ConfigListener(LocalizerConfig config)
                                  .keepDuplicates = true,
                              })) {}
 
-std::optional<frc::AprilTagFieldLayout> ConfigListener::NewTagLayout() {
+std::optional<std::vector<wpi::fields::FieldTag>>
+ConfigListener::NewTagLayout() {
   const auto newLayouts = layoutSub.ReadQueue();
   if (newLayouts.size()) {
-    wpi::json json = wpi::json::parse(newLayouts.back().value);
-    return json.get<frc::AprilTagFieldLayout>();
+    wpi::util::json json =
+        wpi::util::json::parse_or_throw(newLayouts.back().value);
+    // WPILib 2027 fields JSON keeps tags under "field-tags"; also accept the
+    // pre-2027 AprilTagFieldLayout JSON ("tags"), whose entries are the same.
+    const char *key = json.contains("field-tags") ? "field-tags" : "tags";
+    std::vector<wpi::fields::FieldTag> tags;
+    for (const auto &tag : json.at(key).get_array()) {
+      tags.push_back(tag.get<wpi::fields::FieldTag>());
+    }
+    return tags;
   }
 
   return std::nullopt;
@@ -54,7 +63,8 @@ std::optional<Timestamped<Pose3WithNoise>> ConfigListener::NewPosePrior() {
   const auto newGuesses = initialGuessSub.ReadQueue();
   if (newGuesses.size()) {
     return Timestamped<Pose3WithNoise>{
-        static_cast<uint64_t>(newGuesses.back().time),
+        // NT timestamps are ns since WPILib 2027; the localizer keys on us
+        static_cast<uint64_t>(newGuesses.back().time / 1000),
         Pose3dToGtsamPose3(newGuesses.back().value)};
   }
 

@@ -32,11 +32,11 @@
 #include <string>
 #include <vector>
 
-#include <frc/geometry/Pose3d.h>
-#include <frc/geometry/Transform3d.h>
-#include <networktables/DoubleArrayTopic.h>
-#include <networktables/StructArrayTopic.h>
-#include <networktables/StructTopic.h>
+#include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/math/geometry/Transform3d.hpp>
+#include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/StructArrayTopic.hpp>
+#include <wpi/nt/StructTopic.hpp>
 #include <opencv2/core.hpp>
 
 #include "TagDetectionStruct.h"
@@ -79,11 +79,11 @@ private:
   CameraConfig config;
 
   // Tag detection messages
-  nt::StructArraySubscriber<TagDetection> tagSub;
+  wpi::nt::StructArraySubscriber<TagDetection> tagSub;
   // Robot->this particular camera
-  nt::StructSubscriber<frc::Transform3d> robotTcamSub;
+  wpi::nt::StructSubscriber<wpi::math::Transform3d> robotTcamSub;
   // Camera calibration; assume all pixel inputs are already undistorted
-  nt::DoubleArraySubscriber pinholeIntrinsicsSub;
+  wpi::nt::DoubleArraySubscriber pinholeIntrinsicsSub;
 
   ::gtsam::noiseModel::Isotropic::shared_ptr measurementNoise;
 };

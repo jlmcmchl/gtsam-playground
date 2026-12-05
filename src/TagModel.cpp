@@ -24,8 +24,7 @@
 
 #include "TagModel.h"
 
-#include <frc/apriltag/AprilTagFieldLayout.h>
-#include <frc/apriltag/AprilTagFields.h>
+#include <wpi/fields/fields.hpp>
 
 #include "gtsam_utils.h"
 
@@ -38,18 +37,19 @@ using std::vector;
 
 namespace {
 
-map<int, Pose3> TagLayoutToMap(const frc::AprilTagFieldLayout &layout) {
+map<int, Pose3> TagLayoutToMap(const vector<wpi::fields::FieldTag> &tags) {
   map<int, Pose3> worldTtags;
 
-  for (const frc::AprilTag &tag : layout.GetTags()) {
+  for (const wpi::fields::FieldTag &tag : tags) {
     worldTtags[tag.ID] = Pose3dToGtsamPose3(tag.pose);
   }
 
   return worldTtags;
 }
 
-inline const frc::AprilTagFieldLayout kDefaultLayout{
-    frc::AprilTagFieldLayout::LoadField(frc::AprilTagField::k2025ReefscapeWelded)};
+inline const vector<wpi::fields::FieldTag> kDefaultLayout{
+    wpi::fields::GetField(wpi::fields::FieldId::FRC_2025_REEFSCAPE_WELDED)
+        .GetTags()};
 
 float width = 6.5 * 25.4 / 1000.0; // 6.5in wide tag
 vector<Point3> tagToCorners{
@@ -64,8 +64,8 @@ map<int, Pose3> worldTtags = TagLayoutToMap(kDefaultLayout);
 
 namespace TagModel {
 
-void SetLayout(const frc::AprilTagFieldLayout &layout) {
-  worldTtags = TagLayoutToMap(layout);
+void SetLayout(const vector<wpi::fields::FieldTag> &tags) {
+  worldTtags = TagLayoutToMap(tags);
 }
 
 std::optional<vector<Point3>> WorldToCorners(int id) {

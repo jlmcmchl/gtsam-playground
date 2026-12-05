@@ -24,58 +24,75 @@
 
 #include "config.h"
 
-#include <fmt/format.h>
-#include <fmt/ranges.h>
-
+#include <format>
+#include <print>
+#include <string>
 #include <system_error>
 
-#include <wpi/MemoryBuffer.h>
-#include <wpi/json.h>
+#include <wpi/util/MemoryBuffer.hpp>
+#include <wpi/util/json.hpp>
+
+// "a, b, c", like {:n}: libstdc++ before gcc 15 can't format ranges
+template <typename Range> static std::string Join(const Range &range) {
+  std::string out;
+  for (const auto &v : range) {
+    out += std::format("{}{}", out.empty() ? "" : ", ", v);
+  }
+  return out;
+}
 
 void LocalizerConfig::print(std::string_view prefix) {
-  fmt::println(
+  std::println(
       "{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
       "cameras=[{}]",
-      prefix, rootTableName, fmt::join(rotNoise, ", "),
-      fmt::join(transNoise, ", "), fmt::join(rotNoisePerSqrtRadian, ", "),
-      fmt::join(transNoisePerSqrtMeter, ", "), fmt::join(cameras, ", "));
+      prefix, rootTableName, Join(rotNoise), Join(transNoise),
+      Join(rotNoisePerSqrtRadian), Join(transNoisePerSqrtMeter), Join(cameras));
 }
 
 // Optional [x y z] array of non-negative coefficients; absent leaves zeros.
-static void ParseOptionalCoeffs(const wpi::json &json, const char *key,
+static void ParseOptionalCoeffs(const wpi::util::json &json, const char *key,
                                 std::array<double, 3> &out) {
   if (!json.contains(key)) {
     return;
   }
   const auto &v = json.at(key);
-  if (!v.is_array() || v.size() != 3) {
+  if (!v.is_array() || v.get_array().size() != 3) {
     throw std::runtime_error(
-        fmt::format("Config: {} must be an array of 3 numbers", key));
+        std::format("Config: {} must be an array of 3 numbers", key));
   }
   for (size_t i = 0; i < 3; i++) {
-    out[i] = v.at(i).get<double>();
+    out[i] = v.at(i).get_number();
     if (!(out[i] >= 0)) {
       throw std::runtime_error(
-          fmt::format("Config: {} must be non-negative", key));
+          std::format("Config: {} must be non-negative", key));
     }
   }
 }
 
+// wpi::util::json has no get<std::array>; unpack [x y z] by hand.
+static std::array<double, 3> ToArray3(const wpi::util::json &v) {
+  return {v.at(0).get_number(), v.at(1).get_number(), v.at(2).get_number()};
+}
+
 LocalizerConfig ParseConfig(std::string_view path) {
   std::error_code ec;
-  auto fileBuffer = wpi::MemoryBuffer::GetFile(path);
+  auto fileBuffer = wpi::util::MemoryBuffer::GetFile(path);
   if (!fileBuffer) {
-    throw std::runtime_error(fmt::format("Cannot open file: {}", path));
+    throw std::runtime_error(std::format("Cannot open file: {}", path));
   }
 
-  wpi::json json = wpi::json::parse(fileBuffer.value()->GetCharBuffer());
+  auto chars = fileBuffer.value()->GetCharBuffer();
+  wpi::util::json json =
+      wpi::util::json::parse_or_throw({chars.data(), chars.size()});
 
   LocalizerConfig config{
-      .rootTableName = json.at("rootTableName").get<std::string>(),
-      .ntServerURI = json.at("ntServerURI").get<std::string>(),
-      .rotNoise = json.at("rotNoise").get<std::array<double, 3>>(),
-      .transNoise = json.at("transNoise").get<std::array<double, 3>>(),
-      .cameras = json.at("cameras").get<std::vector<CameraConfig>>()};
+      .rootTableName = json.at("rootTableName").get_string(),
+      .ntServerURI = json.at("ntServerURI").get_string(),
+      .rotNoise = ToArray3(json.at("rotNoise")),
+      .transNoise = ToArray3(json.at("transNoise"))};
+  for (const auto &camera : json.at("cameras").get_array()) {
+    config.cameras.push_back(camera.get<CameraConfig>());
+  }
   ParseOptionalCoeffs(json, "rotNoisePerSqrtRadian",
                       config.rotNoisePerSqrtRadian);
   ParseOptionalCoeffs(json, "transNoisePerSqrtMeter",
@@ -83,7 +100,7 @@ LocalizerConfig ParseConfig(std::string_view path) {
   return config;
 }
 
-void from_json(const wpi::json &json, CameraConfig &config) {
-  config.subtableName = json.at("subtableName").get<std::string>();
-  config.pixelNoise = json.at("pixelNoise").get<double>();
+void from_json(const wpi::util::json &json, CameraConfig &config) {
+  config.subtableName = json.at("subtableName").get_string();
+  config.pixelNoise = json.at("pixelNoise").get_number();
 }

@@ -24,8 +24,11 @@
 
 #include "camera_listener.h"
 
-#include <networktables/NetworkTable.h>
-#include <networktables/NetworkTableInstance.h>
+#include <format>
+#include <print>
+
+#include <wpi/nt/NetworkTable.hpp>
+#include <wpi/nt/NetworkTableInstance.hpp>
 
 #include "gtsam_utils.h"
 #include <opencv2/calib3d.hpp>
@@ -35,9 +38,9 @@ using namespace gtsam;
 
 CameraListener::CameraListener(std::string rootTable, CameraConfig config)
     : config(config),
-      tagSub(nt::NetworkTableInstance::GetDefault()
+      tagSub(wpi::nt::NetworkTableInstance::GetDefault()
                  .GetStructArrayTopic<TagDetection>(
-                     rootTable + nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                     rootTable + wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                      config.subtableName + "/input/tags")
                  .Subscribe({},
                             {
@@ -45,9 +48,9 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                                 .sendAll = true,
                                 .keepDuplicates = true,
                             })),
-      robotTcamSub(nt::NetworkTableInstance::GetDefault()
-                       .GetStructTopic<frc::Transform3d>(
-                           rootTable + nt::NetworkTable::PATH_SEPARATOR_CHAR +
+      robotTcamSub(wpi::nt::NetworkTableInstance::GetDefault()
+                       .GetStructTopic<wpi::math::Transform3d>(
+                           rootTable + wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                            config.subtableName + "/input/robotTcam")
                        .Subscribe({},
                                   {
@@ -56,9 +59,9 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                                       .keepDuplicates = false,
                                   })),
       pinholeIntrinsicsSub(
-          nt::NetworkTableInstance::GetDefault()
+          wpi::nt::NetworkTableInstance::GetDefault()
               .GetDoubleArrayTopic(
-                  rootTable + nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                  rootTable + wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                   config.subtableName + "/input/cam_intrinsics")
               .Subscribe({},
                          {
@@ -72,7 +75,7 @@ bool CameraListener::ReadyToOptimize() {
   // Log only the first time in a row, the runner calls this every loop
   auto notReady = [this](std::string_view why) {
     if (!loggedNotReady) {
-      fmt::println("Camera {}: {}, ignoring its tags until it is set",
+      std::println("Camera {}: {}, ignoring its tags until it is set",
                    config.subtableName, why);
       loggedNotReady = true;
     }
@@ -86,7 +89,7 @@ bool CameraListener::ReadyToOptimize() {
     // Update calibration!
     std::vector<double> K_ = last_K.value;
     if (K_.size() != 12) {
-      return notReady(fmt::format("K of odd size {}", K_.size()));
+      return notReady(std::format("K of odd size {}", K_.size()));
     }
     // assume order is [fx fy cx cy] from NT
     auto newK = Cal3_S2{K_[0], K_[1],
@@ -137,7 +140,7 @@ bool CameraListener::ReadyToOptimize() {
       * Pose3{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.0, 0, 0.0}};
 
   if (loggedNotReady) {
-    fmt::println("Camera {}: ready", config.subtableName);
+    std::println("Camera {}: ready", config.subtableName);
     loggedNotReady = false;
   }
   return cameraK && robotTcamera;
@@ -159,13 +162,13 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
       vector<cv::Point2f> cvCornersOut;
       cvCornersIn.reserve(4);
       for (const auto &c : t.corners) {
-        // fmt::println("ID: {}, Corner: {}, {}", t.id, c.first, c.second);
+        // std::println("ID: {}, Corner: {}, {}", t.id, c.first, c.second);
         cvCornersIn.emplace_back(
             std::move(cv::Point2f{(float)c.first, (float)c.second}));
       }
       // undistort the corners
       if (!cameraK_cv.has_value() || !distCoeffs_cv.has_value()) {
-        fmt::println("Camera {}: no camera calibration set?",
+        std::println("Camera {}: no camera calibration set?",
                      config.subtableName);
         continue;
       }
@@ -175,10 +178,11 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
       cornersForGtsam.reserve(4);
       for (const auto &c : cvCornersOut) {
         cornersForGtsam.emplace_back(c.x, c.y);
-        // fmt::println("Undistorted corner: {}, {}", c.x, c.y);
+        // std::println("Undistorted corner: {}, {}", c.x, c.y);
       }
 
-      ret.emplace_back(tarr.time, t.id, cornersForGtsam, *cameraK,
+      // NT timestamps are ns since WPILib 2027; the localizer keys on us
+      ret.emplace_back(tarr.time / 1000, t.id, cornersForGtsam, *cameraK,
                        *robotTcamera, measurementNoise);
     }
   }

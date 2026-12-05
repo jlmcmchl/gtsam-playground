@@ -29,8 +29,8 @@
 
 #include <vector>
 
-#include <frc/geometry/Pose3d.h>
-#include <frc/geometry/Transform3d.h>
+#include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/math/geometry/Transform3d.hpp>
 
 struct CameraVisionObservation {
   // Tag observation timestamp
@@ -67,9 +67,9 @@ struct Pose3WithNoise {
   gtsam::SharedNoiseModel noise;
 };
 
-gtsam::Pose3 Pose3dToGtsamPose3(frc::Pose3d pose);
-gtsam::Pose3 Transform3dToGtsamPose3(frc::Transform3d pose);
-frc::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose);
+gtsam::Pose3 Pose3dToGtsamPose3(wpi::math::Pose3d pose);
+gtsam::Pose3 Transform3dToGtsamPose3(wpi::math::Transform3d pose);
+wpi::math::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose);
 
 gtsam::Point2_ PredictLandmarkImageLocation(gtsam::Pose3_ worldTbody_fac,
                                             gtsam::Pose3 bodyPcamera,

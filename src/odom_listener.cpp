@@ -26,14 +26,14 @@
 
 #include <cmath>
 
-#include <networktables/NetworkTableInstance.h>
+#include <wpi/nt/NetworkTableInstance.hpp>
 
 #include "gtsam_utils.h"
 
 using std::vector;
 using namespace gtsam;
 
-Vector6 OdomSigmas(const LocalizerConfig &config, const frc::Twist3d &twist) {
+Vector6 OdomSigmas(const LocalizerConfig &config, const wpi::math::Twist3d &twist) {
   const double angle = std::hypot(twist.rx.to<double>(), twist.ry.to<double>(),
                                   twist.rz.to<double>());
   const double dist = std::hypot(twist.dx.to<double>(), twist.dy.to<double>(),
@@ -50,8 +50,8 @@ Vector6 OdomSigmas(const LocalizerConfig &config, const frc::Twist3d &twist) {
 }
 
 OdomListener::OdomListener(LocalizerConfig config)
-    : odomSub(nt::NetworkTableInstance::GetDefault()
-                  .GetStructTopic<frc::Twist3d>(config.rootTableName +
+    : odomSub(wpi::nt::NetworkTableInstance::GetDefault()
+                  .GetStructTopic<wpi::math::Twist3d>(config.rootTableName +
                                                 "/input/odom_twist")
                   .Subscribe({},
                              {
@@ -78,7 +78,8 @@ std::vector<OdometryObservation> OdomListener::Update() {
         twist.dz.to<double>();
     Pose3 odomPoseDelta = Pose3::Expmap(eigenTwist);
 
-    ret.emplace_back(o.time, odomPoseDelta,
+    // NT timestamps are ns since WPILib 2027; the localizer keys on us
+    ret.emplace_back(o.time / 1000, odomPoseDelta,
                      noiseModel::Diagonal::Sigmas(OdomSigmas(config, twist)));
   }
 

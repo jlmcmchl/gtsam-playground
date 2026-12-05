@@ -85,7 +85,7 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   if (newStateIdx == currStateIdx) {
     // A twist over zero time can't be a factor (it would tie the state to
     // itself), and recording it would overwrite the real step into this state.
-    fmt::println("Odometry repeats time {} - skipping", timeUs);
+    std::println("Odometry repeats time {} - skipping", timeUs);
     return;
   }
 
@@ -98,7 +98,7 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
   } catch (const std::exception &e) {
-    fmt::println("Error inserting new state. Key: {}, Time: {}, Error: {}",
+    std::println("Error inserting new state. Key: {}, Time: {}, Error: {}",
                  newStateIdx, timeUs, e.what());
   }
 
@@ -115,7 +115,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   if (isamTimestamps.empty()) {
     // in practice, are timestamps that hit this point reusable in the future?
     // std::cerr << "No isam history yet - skipping" << std::endl;
-    fmt::println("No isam history yet - skipping");
+    std::println("No isam history yet - skipping");
     return false;
   }
 
@@ -135,7 +135,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   auto worldPcorners_opt = TagModel::WorldToCorners(tagID);
   if (!worldPcorners_opt) {
     // todo return bad thing
-    fmt::println("Could not find tag {} in our map!", tagID);
+    std::println("Could not find tag {} in our map!", tagID);
     return false;
   }
   auto worldPcorners = worldPcorners_opt.value();
@@ -164,7 +164,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   Pose3 lowerTobs;
   if (lower != newKey) {
     if (upper == 0) {
-      fmt::println("Time {} is after latest state - skipping", timeUs);
+      std::println("Time {} is after latest state - skipping", timeUs);
       return false;
     }
     const double tLower = Symbol(lower).index(), tUpper = Symbol(upper).index();
@@ -174,7 +174,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
       lowerTobs = Pose3::Expmap(alpha * Pose3::Logmap(delta->second.second));
     } else {
       if (!warnedSnapping) {
-        fmt::println("No odometry delta into {}; snapping vision to nearest "
+        std::println("No odometry delta into {}; snapping vision to nearest "
                      "state",
                      Symbol(upper).index());
         warnedSnapping = true;
@@ -260,14 +260,14 @@ Vector6 Localizer::GetPoseComponentStdDevs() const {
   return marginals.diagonal().cwiseSqrt();
 }
 
-const std::vector<frc::Pose3d> Localizer::GetPoseHistory() const {
+const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   // Plot all history, so grab the whole estimate
   Values result = smootherISAM2.calculateEstimate();
 
   // 5 seconds of history
   auto start = currStateIdx - (5 * 1e6);
 
-  std::vector<frc::Pose3d> ret;
+  std::vector<wpi::math::Pose3d> ret;
   ret.reserve(1000);
   // int i = -1;
 
@@ -284,10 +284,10 @@ const std::vector<frc::Pose3d> Localizer::GetPoseHistory() const {
     // vector<double> poseEst{est.x(), est.y(), est.z(), rot.w(),
     //                             rot.x(), rot.y(), rot.z()};
 
-    ret.emplace_back(frc::Translation3d{units::meter_t{est.x()},
-                                        units::meter_t{est.y()},
-                                        units::meter_t{est.z()}},
-                     frc::Rotation3d{est.rotation().matrix()});
+    ret.emplace_back(wpi::math::Translation3d{wpi::units::meter_t{est.x()},
+                                        wpi::units::meter_t{est.y()},
+                                        wpi::units::meter_t{est.z()}},
+                     wpi::math::Rotation3d{est.rotation().matrix()});
   }
   // fmt::println("i={}", i);
 

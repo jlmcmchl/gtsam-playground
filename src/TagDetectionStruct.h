@@ -24,12 +24,12 @@
 
 #pragma once
 
-#include <wpi/SymbolExports.h>
-#include <wpi/struct/Struct.h>
+#include <wpi/util/SymbolExports.hpp>
+#include <wpi/util/struct/Struct.hpp>
 
 #include "TagDetection.h"
 
-template <> struct WPILIB_DLLEXPORT wpi::Struct<TagDetection> {
+template <> struct WPILIB_DLLEXPORT wpi::util::Struct<TagDetection> {
   static constexpr std::string_view GetTypeName() { return "TagDetection"; }
 
   static constexpr size_t GetSize() { return ((8 * 2) * 4 + 4); }
@@ -40,38 +40,38 @@ template <> struct WPILIB_DLLEXPORT wpi::Struct<TagDetection> {
   }
 
   static TagDetection Unpack(std::span<const uint8_t> data) {
-    return TagDetection{wpi::UnpackStruct<int32_t, 0>(data),
+    return TagDetection{wpi::util::UnpackStruct<int32_t, 0>(data),
                         {
                             {
-                                wpi::UnpackStruct<double, 4 + 8 * 0>(data),
-                                wpi::UnpackStruct<double, 4 + 8 * 1>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 0>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 1>(data),
                             },
                             {
-                                wpi::UnpackStruct<double, 4 + 8 * 2>(data),
-                                wpi::UnpackStruct<double, 4 + 8 * 3>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 2>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 3>(data),
                             },
                             {
-                                wpi::UnpackStruct<double, 4 + 8 * 4>(data),
-                                wpi::UnpackStruct<double, 4 + 8 * 5>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 4>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 5>(data),
                             },
                             {
-                                wpi::UnpackStruct<double, 4 + 8 * 6>(data),
-                                wpi::UnpackStruct<double, 4 + 8 * 7>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 6>(data),
+                                wpi::util::UnpackStruct<double, 4 + 8 * 7>(data),
                             },
                         }};
   }
 
   static void Pack(std::span<uint8_t> data, const TagDetection &value) {
-    wpi::PackStruct<0>(data, value.id);
-    wpi::PackStruct<4 + 8 * 0>(data, value.corners[0].first);
-    wpi::PackStruct<4 + 8 * 1>(data, value.corners[0].second);
-    wpi::PackStruct<4 + 8 * 2>(data, value.corners[1].first);
-    wpi::PackStruct<4 + 8 * 3>(data, value.corners[1].second);
-    wpi::PackStruct<4 + 8 * 4>(data, value.corners[2].first);
-    wpi::PackStruct<4 + 8 * 5>(data, value.corners[2].second);
-    wpi::PackStruct<4 + 8 * 6>(data, value.corners[3].first);
-    wpi::PackStruct<4 + 8 * 7>(data, value.corners[3].second);
+    wpi::util::PackStruct<0>(data, value.id);
+    wpi::util::PackStruct<4 + 8 * 0>(data, value.corners[0].first);
+    wpi::util::PackStruct<4 + 8 * 1>(data, value.corners[0].second);
+    wpi::util::PackStruct<4 + 8 * 2>(data, value.corners[1].first);
+    wpi::util::PackStruct<4 + 8 * 3>(data, value.corners[1].second);
+    wpi::util::PackStruct<4 + 8 * 4>(data, value.corners[2].first);
+    wpi::util::PackStruct<4 + 8 * 5>(data, value.corners[2].second);
+    wpi::util::PackStruct<4 + 8 * 6>(data, value.corners[3].first);
+    wpi::util::PackStruct<4 + 8 * 7>(data, value.corners[3].second);
   }
 };
 
-static_assert(wpi::StructSerializable<TagDetection>);
+static_assert(wpi::util::StructSerializable<TagDetection>);

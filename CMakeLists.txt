@@ -71,14 +71,14 @@ FetchContent_MakeAvailable(gtsam)
 
 set(WPILIB_DIR "" CACHE PATH "Path to existing WPILib clone, if any")
 
-set(WITH_SIMULATION_MODULES OFF)
-set(WITH_TESTS OFF)
-set(WITH_WPILIB ON)
-set(NO_WERROR ON)
-set(WITH_PROTOBUF OFF)
-set(WITH_CSCORE OFF)
-set(WITH_GUI OFF)
-set(USE_SYSTEM_EIGEN ON) # use the same eigen that we're using for gtsam, just so we're using the same exact eigen everywhere
+set(WPILIB_WITH_SIMULATION_MODULES OFF)
+set(WPILIB_WITH_TESTS OFF)
+set(WPILIB_WITH_WPILIB ON)
+set(WPILIB_NO_WERROR ON)
+set(WPILIB_WITH_CSCORE OFF)
+set(WPILIB_WITH_GUI OFF)
+set(WPILIB_WITH_FIELDS ON) # AprilTag field layouts moved here in 2027
+set(WPILIB_USE_SYSTEM_EIGEN ON) # use the same eigen that we're using for gtsam, just so we're using the same exact eigen everywhere
 
 
 # this probably doesnt work right if the build dir isnt clean and wpilib_dir becomes defined
@@ -88,7 +88,7 @@ if(WPILIB_DIR STREQUAL "")
   FetchContent_Declare(
     allwpilib
     GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib
-    GIT_TAG        refs/tags/v2026.2.1
+    GIT_TAG        refs/tags/v2027.0.0-alpha-8
     GIT_SHALLOW 1
     EXCLUDE_FROM_ALL
   )
@@ -115,7 +115,7 @@ target_include_directories(gtsam-localizer PUBLIC
 
 target_link_libraries(gtsam-localizer PUBLIC
   wpimath
-  apriltag
+  fields
   ntcore
   gtsam
   ${OpenCV_LIBS}
