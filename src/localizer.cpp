@@ -100,7 +100,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   currScaleKey = S(timeUs);
   currScaleTimeUs = timeUs;
   scale_latest = 1.0;
-  graph.addPrior(currScaleKey, 1.0, noiseModel::Isotropic::Sigma(1, kScalePriorSigma));
+  graph.addPrior(currScaleKey, 1.0,
+                 noiseModel::Isotropic::Sigma(1, kScalePriorSigma));
   currentEstimate.insert(currScaleKey, 1.0);
   newTimestamps[currScaleKey] = timeUs;
 }
@@ -123,7 +124,8 @@ void Localizer::AddOdometry(OdometryObservation odom) {
     const double dtSec = (timeUs - currScaleTimeUs) * 1e-6;
     graph.emplace_shared<BetweenFactor<double>>(
         currScaleKey, newScaleKey, 0.0,
-        noiseModel::Isotropic::Sigma(1, kScaleWalkPerSqrtSec * std::sqrt(dtSec)));
+        noiseModel::Isotropic::Sigma(1,
+                                     kScaleWalkPerSqrtSec * std::sqrt(dtSec)));
     currentEstimate.insert(newScaleKey, scale_latest);
     newTimestamps[newScaleKey] = timeUs;
     currScaleKey = newScaleKey;
