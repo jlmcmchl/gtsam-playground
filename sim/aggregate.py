@@ -9,7 +9,7 @@ import statistics as st
 import sys
 
 EST = [("odom_only", "odometry alone"), ("wpilib_est", "WPILib estimator"), ("gtsam", "gtsam")]
-NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam"]
+NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam", "outlier"]
 SCENARIOS = ["straight", "strafe", "spin", "stationary", "square", "mixed"]
 COLS = [("pos_rms_cm", "rms cm"), ("pos_max_cm", "max cm"), ("hdg_max_deg", "hdg max°")]
 
