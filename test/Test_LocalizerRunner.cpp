@@ -1,0 +1,83 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) PhotonVision
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#include <gtest/gtest.h>
+
+#include <frc/geometry/struct/Pose3dStruct.h>
+#include <frc/geometry/struct/Transform3dStruct.h>
+#include <frc/geometry/struct/Twist3dStruct.h>
+#include <networktables/BooleanTopic.h>
+#include <networktables/DoubleArrayTopic.h>
+#include <networktables/NetworkTableInstance.h>
+#include <networktables/StructTopic.h>
+
+#include "localizer_runner.h"
+
+// A configured camera that never publishes (unplugged, wrong name) must not
+// stop the node from producing an estimate.
+TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
+  auto inst = nt::NetworkTableInstance::GetDefault();
+  const std::string root = "/runner_test";
+
+  LocalizerConfig config;
+  config.rootTableName = root;
+  config.rotNoise = {0.01, 0.01, 0.01};
+  config.transNoise = {0.01, 0.01, 0.01};
+  // "missing" is listed first and never gets intrinsics or robotTcam
+  config.cameras = {{"missing", 1.0}, {"present", 1.0}};
+  LocalizerRunner runner(config);
+
+  auto readySub =
+      inst.GetBooleanTopic(root + "/output/ready_to_optimize").Subscribe(false);
+  auto poseSub =
+      inst.GetStructTopic<frc::Pose3d>(root + "/output/optimized_pose")
+          .Subscribe({});
+
+  auto intrinsics =
+      inst.GetDoubleArrayTopic(root + "/present/input/cam_intrinsics")
+          .Publish();
+  auto robotTcam =
+      inst.GetStructTopic<frc::Transform3d>(root + "/present/input/robotTcam")
+          .Publish();
+  auto prior =
+      inst.GetStructTopic<frc::Pose3d>(root + "/input/pose_initial_guess")
+          .Publish();
+  auto odom = inst.GetStructTopic<frc::Twist3d>(root + "/input/odom_twist")
+                  .Publish({.keepDuplicates = true});
+
+  intrinsics.Set(
+      std::vector<double>{700, 700, 480, 360, 0, 0, 0, 0, 0, 0, 0, 0});
+  robotTcam.Set({});
+  prior.Set(frc::Pose3d{}, 1'000'000);
+
+  for (int64_t t = 1'020'000; t <= 1'100'000; t += 20'000) {
+    odom.Set(frc::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+    runner.Update();
+  }
+
+  EXPECT_TRUE(readySub.Get());
+  const auto pose = poseSub.GetAtomic();
+  ASSERT_NE(pose.time, 0);
+  EXPECT_NEAR(pose.value.X().value(), 0.05, 1e-3);
+}

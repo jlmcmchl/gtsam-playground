@@ -69,6 +69,16 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
       measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)) {}
 
 bool CameraListener::ReadyToOptimize() {
+  // Log only the first time in a row, the runner calls this every loop
+  auto notReady = [this](std::string_view why) {
+    if (!loggedNotReady) {
+      fmt::println("Camera {}: {}, ignoring its tags until it is set",
+                   config.subtableName, why);
+      loggedNotReady = true;
+    }
+    return false;
+  };
+
   // grab the latest camera cal
   const auto last_K = pinholeIntrinsicsSub.GetAtomic();
   // if not published, time will be zero
@@ -76,9 +86,7 @@ bool CameraListener::ReadyToOptimize() {
     // Update calibration!
     std::vector<double> K_ = last_K.value;
     if (K_.size() != 12) {
-      fmt::println("Camera {}: K of odd size {}?", config.subtableName,
-                   K_.size());
-      return false;
+      return notReady(fmt::format("K of odd size {}", K_.size()));
     }
     // assume order is [fx fy cx cy] from NT
     auto newK = Cal3_S2{K_[0], K_[1],
@@ -86,8 +94,10 @@ bool CameraListener::ReadyToOptimize() {
                         K_[2], K_[3]};
     if (!cameraK || !cameraK->equals(newK, 1e-6)) {
       cameraK = newK;
-      if (cameraK_cv.has_value()) cameraK_cv->release();
-      if (distCoeffs_cv.has_value()) distCoeffs_cv->release();
+      if (cameraK_cv.has_value())
+        cameraK_cv->release();
+      if (distCoeffs_cv.has_value())
+        distCoeffs_cv->release();
 
       cameraK_cv = cv::Mat::zeros(3, 3, CV_64F);
       cameraK_cv->at<double>(0, 0) = K_[0]; // fx
@@ -96,25 +106,22 @@ bool CameraListener::ReadyToOptimize() {
       cameraK_cv->at<double>(1, 2) = K_[3]; // cy
       cameraK_cv->at<double>(2, 2) = 1.0;
 
-
       distCoeffs_cv = cv::Mat::zeros(8, 1, CV_64F);
-      for(int i = 0; i < 8; i++) {
+      for (int i = 0; i < 8; i++) {
         distCoeffs_cv->at<double>(i, 0) = K_[4 + i];
       }
       cameraK->print("New camera calibration");
     }
   }
   if (!cameraK) {
-    fmt::println("Camera {}: no intrinsics set?", config.subtableName);
-    return false;
+    return notReady("no intrinsics set");
   }
 
   // grab the latest robot-cam transform
   const auto last_rTc = robotTcamSub.GetAtomic();
   // if not published, time will be zero
   if (last_rTc.time == 0) {
-    fmt::println("Camera {}: no robot-cam set?", config.subtableName);
-    return false;
+    return notReady("no robot-cam set");
   }
 
   robotTcamera =
@@ -129,8 +136,14 @@ bool CameraListener::ReadyToOptimize() {
       */
       * Pose3{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.0, 0, 0.0}};
 
+  if (loggedNotReady) {
+    fmt::println("Camera {}: ready", config.subtableName);
+    loggedNotReady = false;
+  }
   return cameraK && robotTcamera;
 }
+
+void CameraListener::DiscardQueued() { tagSub.ReadQueue(); }
 
 std::vector<CameraVisionObservation> CameraListener::Update() {
   const auto tags = tagSub.ReadQueue();
@@ -147,14 +160,17 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
       cvCornersIn.reserve(4);
       for (const auto &c : t.corners) {
         // fmt::println("ID: {}, Corner: {}, {}", t.id, c.first, c.second);
-        cvCornersIn.emplace_back(std::move(cv::Point2f{(float)c.first, (float)c.second}));
+        cvCornersIn.emplace_back(
+            std::move(cv::Point2f{(float)c.first, (float)c.second}));
       }
       // undistort the corners
-      if(!cameraK_cv.has_value() || !distCoeffs_cv.has_value()) {
-        fmt::println("Camera {}: no camera calibration set?", config.subtableName);
+      if (!cameraK_cv.has_value() || !distCoeffs_cv.has_value()) {
+        fmt::println("Camera {}: no camera calibration set?",
+                     config.subtableName);
         continue;
       }
-      cv::undistortImagePoints(cvCornersIn, cvCornersOut, *cameraK_cv, *distCoeffs_cv);
+      cv::undistortImagePoints(cvCornersIn, cvCornersOut, *cameraK_cv,
+                               *distCoeffs_cv);
       vector<Point2> cornersForGtsam;
       cornersForGtsam.reserve(4);
       for (const auto &c : cvCornersOut) {
