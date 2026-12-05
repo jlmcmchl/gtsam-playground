@@ -30,7 +30,7 @@ set(BUILD_SHARED_LIBS OFF)
 
 include(FetchContent)
 
-find_package(OpenCV REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core calib3d)
 
 # Fetch Eigen -- From thirdparty-gtsam
 message("Fetching Eigen")
@@ -153,6 +153,7 @@ add_executable(
   localizer_test
   test/Test_Localizer.cpp
   test/Test_Config.cpp
+  test/Test_OdomNoise.cpp
 )
 
 target_link_libraries(
@@ -163,5 +164,5 @@ target_include_directories(localizer_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 include(GoogleTest)
 if(NOT CMAKE_CROSSCOMPILING)
-  gtest_discover_tests(localizer_test)
+  gtest_discover_tests(localizer_test WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 endif()
