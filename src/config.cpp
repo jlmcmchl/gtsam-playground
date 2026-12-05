@@ -26,17 +26,27 @@
 
 #include <format>
 #include <print>
+#include <string>
 #include <system_error>
 
 #include <wpi/util/MemoryBuffer.hpp>
 #include <wpi/util/json.hpp>
 
+// "a, b, c", like {:n}: libstdc++ before gcc 15 can't format ranges
+template <typename Range> static std::string Join(const Range &range) {
+  std::string out;
+  for (const auto &v : range) {
+    out += std::format("{}{}", out.empty() ? "" : ", ", v);
+  }
+  return out;
+}
+
 void LocalizerConfig::print(std::string_view prefix) {
   std::println(
-      "{} root={}, rot={:n}, trans={:n}, rotPerSqrtRad={:n}, "
-      "transPerSqrtM={:n}, cameras=[{:n}]",
-      prefix, rootTableName, rotNoise, transNoise, rotNoisePerSqrtRadian,
-      transNoisePerSqrtMeter, cameras);
+      "{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
+      "cameras=[{}]",
+      prefix, rootTableName, Join(rotNoise), Join(transNoise),
+      Join(rotNoisePerSqrtRadian), Join(transNoisePerSqrtMeter), Join(cameras));
 }
 
 // Optional [x y z] array of non-negative coefficients; absent leaves zeros.
