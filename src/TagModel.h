@@ -31,11 +31,11 @@
 #include <optional>
 #include <vector>
 
-#include <frc/apriltag/AprilTagFieldLayout.h>
+#include <wpi/fields/FieldTag.hpp>
 
 #include "TagDetection.h"
 
 namespace TagModel {
-void SetLayout(const frc::AprilTagFieldLayout &layout);
+void SetLayout(const std::vector<wpi::fields::FieldTag> &tags);
 std::optional<std::vector<gtsam::Point3>> WorldToCorners(int id);
 } // namespace TagModel

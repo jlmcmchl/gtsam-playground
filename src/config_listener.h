@@ -27,9 +27,9 @@
 #include <memory>
 #include <string>
 
-#include <frc/apriltag/AprilTagFieldLayout.h>
-#include <networktables/StringTopic.h>
-#include <networktables/StructTopic.h>
+#include <wpi/fields/FieldTag.hpp>
+#include <wpi/nt/StringTopic.hpp>
+#include <wpi/nt/StructTopic.hpp>
 
 #include "config.h"
 #include "gtsam_utils.h"
@@ -38,10 +38,10 @@ class ConfigListener {
 public:
   explicit ConfigListener(LocalizerConfig config);
 
-  std::optional<frc::AprilTagFieldLayout> NewTagLayout();
+  std::optional<std::vector<wpi::fields::FieldTag>> NewTagLayout();
   std::optional<Timestamped<Pose3WithNoise>> NewPosePrior();
 
 private:
-  nt::StringSubscriber layoutSub;
-  nt::StructSubscriber<frc::Pose3d> initialGuessSub;
+  wpi::nt::StringSubscriber layoutSub;
+  wpi::nt::StructSubscriber<wpi::math::Pose3d> initialGuessSub;
 };

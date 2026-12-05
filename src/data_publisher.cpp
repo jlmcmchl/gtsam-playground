@@ -24,7 +24,7 @@
 
 #include "data_publisher.h"
 
-#include <networktables/NetworkTableInstance.h>
+#include <wpi/nt/NetworkTableInstance.hpp>
 
 #include "gtsam_utils.h"
 #include "localizer.h"
@@ -36,32 +36,32 @@ DataPublisher::DataPublisher(std::string rootTable,
                              std::shared_ptr<Localizer> localizer_)
     : localizer(localizer_),
       optimizedPosePub(
-          nt::NetworkTableInstance::GetDefault()
-              .GetStructTopic<frc::Pose3d>(rootTable + "/output/optimized_pose")
+          wpi::nt::NetworkTableInstance::GetDefault()
+              .GetStructTopic<wpi::math::Pose3d>(rootTable + "/output/optimized_pose")
               .Publish({
                   .sendAll = true,
                   .keepDuplicates = true,
               })),
-      trajectoryHistoryPub(nt::NetworkTableInstance::GetDefault()
-                               .GetStructArrayTopic<frc::Pose3d>(
+      trajectoryHistoryPub(wpi::nt::NetworkTableInstance::GetDefault()
+                               .GetStructArrayTopic<wpi::math::Pose3d>(
                                    rootTable + "/output/optimized_traj")
                                .Publish({
                                    .sendAll = true,
                                    .keepDuplicates = true,
                                })),
-      stdDevPub(nt::NetworkTableInstance::GetDefault()
+      stdDevPub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetDoubleArrayTopic(rootTable + "/output/pose_stddev")
                     .Publish({
                         .sendAll = true,
                         .keepDuplicates = true,
                     })),
-      readyToOptimizePub(nt::NetworkTableInstance::GetDefault()
+      readyToOptimizePub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
                     .Publish({
                       .sendAll = true,
                       .keepDuplicates = true,
                     })),
-      hadIssuePub(nt::NetworkTableInstance::GetDefault()
+      hadIssuePub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetBooleanTopic(rootTable + "/output/had_issue")
                     .Publish({
                       .sendAll = true,
@@ -73,7 +73,8 @@ void DataPublisher::Update() {
     throw std::runtime_error("Localizer was null");
   }
 
-  auto time = localizer->GetLastOdomTime();
+  // localizer time is us; NT timestamps are ns since WPILib 2027
+  auto time = static_cast<int64_t>(localizer->GetLastOdomTime() * 1000);
   
   {
     auto est = localizer->GetLatestWorldToBody();

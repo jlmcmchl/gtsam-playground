@@ -24,9 +24,40 @@
 
 #include <gtest/gtest.h>
 
+#include <wpi/nt/NetworkTableInstance.hpp>
+
 #include "config.h"
+#include "config_listener.h"
 
 TEST(ConfigTest, LoadGood) {
   LocalizerConfig config = ParseConfig("test/resources/good_config.json");
   config.print();
+}
+
+// The tag layout topic takes WPILib 2027 fields JSON and the older
+// AprilTagFieldLayout JSON. Uses NT locally (no server needed).
+TEST(ConfigTest, TagLayoutAcceptsBothJsonFormats) {
+  LocalizerConfig c{.rootTableName = "/tag_layout_test"};
+  ConfigListener listener{c};
+  auto pub = wpi::nt::NetworkTableInstance::GetDefault()
+                 .GetStringTopic(c.rootTableName + "/input/tag_layout")
+                 .Publish();
+  constexpr const char *kTag =
+      R"({"ID": 7, "pose": {"translation": {"x": 1, "y": 2, "z": 3},
+          "rotation": {"quaternion": {"W": 1, "X": 0, "Y": 0, "Z": 0}}}})";
+  for (std::string layout : {
+           std::string{R"({"name": "t", "season": "s", "game": "g",
+                         "program": "frc", "field-dimensions":
+                         {"length": 16, "width": 8}, "field-tags": [)"} +
+               kTag + "]}",
+           std::string{R"({"field": {"length": 16, "width": 8}, "tags": [)"} +
+               kTag + "]}",
+       }) {
+    pub.Set(layout);
+    auto tags = listener.NewTagLayout();
+    ASSERT_TRUE(tags) << layout;
+    ASSERT_EQ(tags->size(), 1u);
+    EXPECT_EQ((*tags)[0].ID, 7);
+    EXPECT_DOUBLE_EQ((*tags)[0].pose.Y().value(), 2);
+  }
 }

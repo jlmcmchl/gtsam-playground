@@ -24,20 +24,20 @@
 
 #include <gtest/gtest.h>
 
-#include <frc/geometry/struct/Pose3dStruct.h>
-#include <frc/geometry/struct/Transform3dStruct.h>
-#include <frc/geometry/struct/Twist3dStruct.h>
-#include <networktables/BooleanTopic.h>
-#include <networktables/DoubleArrayTopic.h>
-#include <networktables/NetworkTableInstance.h>
-#include <networktables/StructTopic.h>
+#include <wpi/math/geometry/struct/Pose3dStruct.hpp>
+#include <wpi/math/geometry/struct/Transform3dStruct.hpp>
+#include <wpi/math/geometry/struct/Twist3dStruct.hpp>
+#include <wpi/nt/BooleanTopic.hpp>
+#include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/NetworkTableInstance.hpp>
+#include <wpi/nt/StructTopic.hpp>
 
 #include "localizer_runner.h"
 
 // A configured camera that never publishes (unplugged, wrong name) must not
 // stop the node from producing an estimate.
 TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
-  auto inst = nt::NetworkTableInstance::GetDefault();
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
   const std::string root = "/runner_test";
 
   LocalizerConfig config;
@@ -51,28 +51,28 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
   auto readySub =
       inst.GetBooleanTopic(root + "/output/ready_to_optimize").Subscribe(false);
   auto poseSub =
-      inst.GetStructTopic<frc::Pose3d>(root + "/output/optimized_pose")
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/output/optimized_pose")
           .Subscribe({});
 
   auto intrinsics =
       inst.GetDoubleArrayTopic(root + "/present/input/cam_intrinsics")
           .Publish();
   auto robotTcam =
-      inst.GetStructTopic<frc::Transform3d>(root + "/present/input/robotTcam")
+      inst.GetStructTopic<wpi::math::Transform3d>(root + "/present/input/robotTcam")
           .Publish();
   auto prior =
-      inst.GetStructTopic<frc::Pose3d>(root + "/input/pose_initial_guess")
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
           .Publish();
-  auto odom = inst.GetStructTopic<frc::Twist3d>(root + "/input/odom_twist")
+  auto odom = inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
                   .Publish({.keepDuplicates = true});
 
   intrinsics.Set(
       std::vector<double>{700, 700, 480, 360, 0, 0, 0, 0, 0, 0, 0, 0});
   robotTcam.Set({});
-  prior.Set(frc::Pose3d{}, 1'000'000);
+  prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
 
-  for (int64_t t = 1'020'000; t <= 1'100'000; t += 20'000) {
-    odom.Set(frc::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+  for (int64_t t = 1'020'000'000; t <= 1'100'000'000; t += 20'000'000) {
+    odom.Set(wpi::math::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
     runner.Update();
   }
 

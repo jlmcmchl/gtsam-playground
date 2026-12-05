@@ -31,14 +31,14 @@
 #include <thread>
 #include <deque>
 
-#include <frc/geometry/Rotation3d.h>
-#include <frc/geometry/struct/Pose3dStruct.h>
-#include <frc/geometry/struct/Twist3dStruct.h>
-#include <networktables/DoubleArrayTopic.h>
-#include <networktables/DoubleTopic.h>
-#include <networktables/NetworkTableInstance.h>
-#include <networktables/StructArrayTopic.h>
-#include <networktables/StructTopic.h>
+#include <wpi/math/geometry/Rotation3d.hpp>
+#include <wpi/math/geometry/struct/Pose3dStruct.hpp>
+#include <wpi/math/geometry/struct/Twist3dStruct.hpp>
+#include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/DoubleTopic.hpp>
+#include <wpi/nt/NetworkTableInstance.hpp>
+#include <wpi/nt/StructArrayTopic.hpp>
+#include <wpi/nt/StructTopic.hpp>
 
 #include "TagDetectionStruct.h"
 #include "TagModel.h"
@@ -62,20 +62,20 @@ int main(int argc, char **argv) {
   } else if (argc == 2) {
     configPath = argv[1];
   } else {
-    fmt::println("Got an odd number of program arguments!");
+    std::println("Got an odd number of program arguments!");
     return -1;
   }
 
-  fmt::println("Loading config from: {}", configPath);
+  std::println("Loading config from: {}", configPath);
   LocalizerConfig config = ParseConfig(configPath);
   config.print("Loaded config:");
 
-  nt::NetworkTableInstance inst = nt::NetworkTableInstance::GetDefault();
+  wpi::nt::NetworkTableInstance inst = wpi::nt::NetworkTableInstance::GetDefault();
 
   inst.StopServer();
   // GTSAM_NT_PORT overrides the server port, e.g. to run several sim + node
   // pairs side by side
-  unsigned int ntPort = nt::NetworkTableInstance::kDefaultPort4;
+  unsigned int ntPort = wpi::nt::NetworkTableInstance::DEFAULT_PORT;
   if (const char *portEnv = std::getenv("GTSAM_NT_PORT")) {
     const std::string_view str{portEnv};
     int port = 0;
@@ -83,16 +83,16 @@ int main(int argc, char **argv) {
         std::from_chars(str.data(), str.data() + str.size(), port);
     if (ec != std::errc{} || end != str.data() + str.size() || port < 1 ||
         port > 65535) {
-      fmt::println(stderr, "GTSAM_NT_PORT='{}' is not a port number (1-65535)",
+      std::println(stderr, "GTSAM_NT_PORT='{}' is not a port number (1-65535)",
                    str);
       return 1;
     }
     ntPort = port;
   }
-  fmt::println("Connecting to NT server {} on port {}", config.ntServerURI,
+  std::println("Connecting to NT server {} on port {}", config.ntServerURI,
                ntPort);
   inst.SetServer(config.ntServerURI.c_str(), ntPort);
-  inst.StartClient4("gtsam-meme");
+  inst.StartClient("gtsam-meme");
   auto loopTimeMeasuredPub = inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms").Publish({ .sendAll = true });
   auto loopTime = std::chrono::milliseconds(10);
   LocalizerRunner runner(config);
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     loopTimeMeasuredPub.Set(elapsed.count());
     auto sleepTime = loopTime - elapsed;
     if (sleepTime < 0ms) {
-      fmt::println("Loop took too long! {}ms", elapsed.count());
+      std::println("Loop took too long! {}ms", elapsed.count());
       sleepTime = 0ms;
     }
     std::this_thread::sleep_for(sleepTime);

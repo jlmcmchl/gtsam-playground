@@ -35,8 +35,8 @@
 #include <utility>
 #include <vector>
 
-#include <frc/geometry/Pose3d.h>
-#include <units/time.h>
+#include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/units/time.hpp>
 
 #include "gtsam/slam/expressions.h"
 #include "gtsam_utils.h"
@@ -64,7 +64,7 @@ public:
   //   smootherISAM2.getFactors().saveGraph(os);
   // }
   inline void Print(const std::string_view prefix = "") {
-    fmt::println("{}", prefix);
+    std::println("{}", prefix);
     smootherISAM2.print();
     smootherISAM2.getISAM2().getFactorsUnsafe().print();
     smootherISAM2.calculateEstimate().print("Current estimate:");
@@ -79,7 +79,7 @@ public:
   // standard deviations on rx ry rz tx ty tz
   gtsam::Vector6 GetPoseComponentStdDevs() const;
 
-  const std::vector<frc::Pose3d> GetPoseHistory() const;
+  const std::vector<wpi::math::Pose3d> GetPoseHistory() const;
 
 protected:
   // New factor graph to add to our smoother at the next call to Optimize()

@@ -24,14 +24,13 @@
 
 #pragma once
 
-#include <fmt/format.h>
-#include <fmt/ranges.h>
-
 #include <array>
+#include <format>
+#include <print>
 #include <string>
 #include <vector>
 
-#include <wpi/json.h>
+#include <wpi/util/json.hpp>
 
 struct CameraConfig {
   std::string subtableName;
@@ -61,13 +60,13 @@ struct LocalizerConfig {
 
 LocalizerConfig ParseConfig(std::string_view path);
 
-void from_json(const wpi::json &json, CameraConfig &config);
+void from_json(const wpi::util::json &json, CameraConfig &config);
 
-// Print CameraConfigs using fmtlib
-template <> struct fmt::formatter<CameraConfig> : formatter<string_view> {
-  auto format(CameraConfig const &c, format_context &ctx) const {
+// Print CameraConfigs using std::format
+template <> struct std::formatter<CameraConfig> : formatter<string_view> {
+  auto format(CameraConfig const &c, auto &ctx) const {
     // return formatter<string_view>::format(c.m_subtableName, ctx);
-    return fmt::format_to(ctx.out(), "(name={}, pixel={})", c.subtableName,
+    return std::format_to(ctx.out(), "(name={}, pixel={})", c.subtableName,
                           c.pixelNoise);
   }
 };

@@ -27,10 +27,11 @@
 #include <chrono>
 #include <deque>
 #include <memory>
+#include <print>
 #include <thread>
 #include <vector>
 
-#include <networktables/NetworkTableInstance.h>
+#include <wpi/nt/NetworkTableInstance.hpp>
 
 #include "TagModel.h"
 #include "camera_listener.h"
@@ -72,7 +73,7 @@ public:
 
     // don't need to wait on this because there's a hardcoded default in TagModel
     if (const auto layout = configListener.NewTagLayout()) {
-      fmt::println("Got new tag layout");
+      std::println("Got new tag layout");
 
       TagModel::SetLayout(*layout);
 
@@ -84,7 +85,7 @@ public:
 
     if (const auto prior = configListener.NewPosePrior()) {
       // if(!gotInitialGuess) {
-      fmt::println("Got prior");
+      std::println("Got prior");
       lastPriorTime = prior->time;
       localizer->Reset(prior->value.pose, prior->value.noise, prior->time);
       localizer->Optimize();
@@ -98,7 +99,7 @@ public:
 
     for (const auto &it : odomListener.Update()) {
       if(it.timeUs < lastPriorTime) {
-        fmt::println("Odom measurement before prior/pose reset, ignoring");
+        std::println("Odom measurement before prior/pose reset, ignoring");
         continue;
       }
       lastOdomTimestamp = std::max(lastOdomTimestamp, it.timeUs);
@@ -123,12 +124,12 @@ public:
       if (readyToOptimize) {
         for (const auto &it : cam.Update()) {
           if(it.timeUs < lastPriorTime) {
-            fmt::println("Cam measurement before prior/pose reset, ignoring");
+            std::println("Cam measurement before prior/pose reset, ignoring");
             continue;
           }
 
           if (it.timeUs > lastOdomTimestamp) {
-            fmt::println("Camera observation is newer than last odometry, skipping and saving for later");
+            std::println("Camera observation is newer than last odometry, skipping and saving for later");
             tooNewCameraObservations.push_back(it);
             continue;
           }
@@ -140,7 +141,7 @@ public:
     // check to see if we can process any in the backlog
     for (auto it = tooNewCameraObservations.begin(); it != tooNewCameraObservations.end();) {
       if (it->timeUs <= lastOdomTimestamp) {
-        fmt::println("Processing a camera observation from the backlog");
+        std::println("Processing a camera observation from the backlog");
         hadIssue |= !localizer->AddTagObservation(*it);
         it = tooNewCameraObservations.erase(it); // erase() returns the next valid iterator
       } else {
@@ -151,7 +152,7 @@ public:
     dataPublisher.UpdateStatus(readyToOptimize, hadIssue);
 
     if (!readyToOptimize) {
-      fmt::println("Not yet ready (see above) -- busywaiting");
+      std::println("Not yet ready (see above) -- busywaiting");
       std::this_thread::sleep_for(1000ms);
       return;
     }
@@ -162,9 +163,9 @@ public:
     try {
       localizer->Optimize();
       dataPublisher.Update();
-      nt::NetworkTableInstance::GetDefault().Flush();
+      wpi::nt::NetworkTableInstance::GetDefault().Flush();
     } catch (const std::exception &e) {
-      fmt::println("Exception optimizing: {}", e.what());
+      std::println("Exception optimizing: {}", e.what());
       localizer->Print();
       throw e;
     }

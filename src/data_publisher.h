@@ -29,11 +29,11 @@
 #include <memory>
 #include <string>
 
-#include <frc/geometry/Pose3d.h>
-#include <networktables/DoubleArrayTopic.h>
-#include <networktables/StructArrayTopic.h>
-#include <networktables/StructTopic.h>
-#include <networktables/BooleanTopic.h>
+#include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/StructArrayTopic.hpp>
+#include <wpi/nt/StructTopic.hpp>
+#include <wpi/nt/BooleanTopic.hpp>
 
 #include "TagDetectionStruct.h"
 #include "config.h"
@@ -58,11 +58,11 @@ private:
   std::shared_ptr<Localizer> localizer;
 
   // field-robot optimized pose
-  nt::StructPublisher<frc::Pose3d> optimizedPosePub;
+  wpi::nt::StructPublisher<wpi::math::Pose3d> optimizedPosePub;
   // Trajectory over an arbitrary past time
-  nt::StructArrayPublisher<frc::Pose3d> trajectoryHistoryPub;
+  wpi::nt::StructArrayPublisher<wpi::math::Pose3d> trajectoryHistoryPub;
   // standard deviations on rx ry rz tx ty tz
-  nt::DoubleArrayPublisher stdDevPub;
-  nt::BooleanPublisher readyToOptimizePub;
-  nt::BooleanPublisher hadIssuePub;
+  wpi::nt::DoubleArrayPublisher stdDevPub;
+  wpi::nt::BooleanPublisher readyToOptimizePub;
+  wpi::nt::BooleanPublisher hadIssuePub;
 };

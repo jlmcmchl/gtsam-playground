@@ -30,10 +30,10 @@
 #include <string>
 #include <vector>
 
-#include <frc/geometry/Pose3d.h>
-#include <frc/geometry/Twist3d.h>
-#include <networktables/StructArrayTopic.h>
-#include <networktables/StructTopic.h>
+#include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/math/geometry/Twist3d.hpp>
+#include <wpi/nt/StructArrayTopic.hpp>
+#include <wpi/nt/StructTopic.hpp>
 
 #include "TagDetectionStruct.h"
 #include "config.h"
@@ -42,7 +42,7 @@
 // Per-step odometry stdevs [rx ry rz tx ty tz]: sigma^2 = floor^2 +
 // k^2 * |motion|, |motion| = the step's rotation angle / translation distance.
 ::gtsam::Vector6 OdomSigmas(const LocalizerConfig &config,
-                            const frc::Twist3d &twist);
+                            const wpi::math::Twist3d &twist);
 
 class OdomListener {
 public:
@@ -51,7 +51,7 @@ public:
   std::vector<OdometryObservation> Update();
 
 private:
-  nt::StructSubscriber<frc::Twist3d> odomSub;
+  wpi::nt::StructSubscriber<wpi::math::Twist3d> odomSub;
 
   LocalizerConfig config;
   ::gtsam::SharedNoiseModel priorNoise;
