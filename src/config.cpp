@@ -33,11 +33,12 @@
 #include <wpi/json.h>
 
 void LocalizerConfig::print(std::string_view prefix) {
-  fmt::println("{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
-               "cameras=[{}]",
-               prefix, rootTableName, fmt::join(rotNoise, ", "),
-               fmt::join(transNoise, ", "), fmt::join(rotNoisePerSqrtRadian, ", "),
-               fmt::join(transNoisePerSqrtMeter, ", "), fmt::join(cameras, ", "));
+  fmt::println(
+      "{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
+      "cameras=[{}]",
+      prefix, rootTableName, fmt::join(rotNoise, ", "),
+      fmt::join(transNoise, ", "), fmt::join(rotNoisePerSqrtRadian, ", "),
+      fmt::join(transNoisePerSqrtMeter, ", "), fmt::join(cameras, ", "));
 }
 
 // Optional [x y z] array of non-negative coefficients; absent leaves zeros.

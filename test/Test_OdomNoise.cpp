@@ -51,8 +51,8 @@ static LocalizerConfig WithCoeffs() {
   return c;
 }
 
-static frc::Twist3d Twist(double dx, double dy, double dz, double rx,
-                          double ry, double rz) {
+static frc::Twist3d Twist(double dx, double dy, double dz, double rx, double ry,
+                          double rz) {
   return frc::Twist3d{meter_t{dx},  meter_t{dy},  meter_t{dz},
                       radian_t{rx}, radian_t{ry}, radian_t{rz}};
 }
@@ -103,7 +103,8 @@ TEST(OdomNoiseTest, VarianceGrowsLinearlyWithMotion) {
 // odometry updates it was split into (i.e. on loop rate).
 TEST(OdomNoiseTest, AccumulatedNoiseIndependentOfLoopRate) {
   auto c = WithCoeffs();
-  const auto whole = ExcessVariance(c, OdomSigmas(c, Twist(2, 1, 0, 0, 0, 1.5)));
+  const auto whole =
+      ExcessVariance(c, OdomSigmas(c, Twist(2, 1, 0, 0, 0, 1.5)));
   for (int n : {5, 50, 250}) {
     gtsam::Vector6 sum = gtsam::Vector6::Zero();
     for (int k = 0; k < n; k++) {
@@ -135,10 +136,10 @@ TEST(OdomNoiseTest, ListenerUsesPerTwistNoise) {
   auto c = WithCoeffs();
   c.rootTableName = "/odom_noise_test";
   OdomListener listener{c};
-  auto pub = nt::NetworkTableInstance::GetDefault()
-                 .GetStructTopic<frc::Twist3d>(c.rootTableName +
-                                               "/input/odom_twist")
-                 .Publish({.sendAll = true, .keepDuplicates = true});
+  auto pub =
+      nt::NetworkTableInstance::GetDefault()
+          .GetStructTopic<frc::Twist3d>(c.rootTableName + "/input/odom_twist")
+          .Publish({.sendAll = true, .keepDuplicates = true});
   const auto still = Twist(0, 0, 0, 0, 0, 0);
   const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
   pub.Set(still, 1000);
@@ -147,8 +148,8 @@ TEST(OdomNoiseTest, ListenerUsesPerTwistNoise) {
   auto obs = listener.Update();
   ASSERT_EQ(obs.size(), 2u);
   const auto sigmas = [](const OdometryObservation &o) {
-    auto d = std::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(
-        o.odometryNoise);
+    auto d =
+        std::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(o.odometryNoise);
     EXPECT_TRUE(d);
     return d ? gtsam::Vector6(d->sigmas()) : gtsam::Vector6::Zero();
   };

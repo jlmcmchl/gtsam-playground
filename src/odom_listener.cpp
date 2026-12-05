@@ -34,9 +34,8 @@ using std::vector;
 using namespace gtsam;
 
 Vector6 OdomSigmas(const LocalizerConfig &config, const frc::Twist3d &twist) {
-  const double angle =
-      std::hypot(twist.rx.to<double>(), twist.ry.to<double>(),
-                 twist.rz.to<double>());
+  const double angle = std::hypot(twist.rx.to<double>(), twist.ry.to<double>(),
+                                  twist.rz.to<double>());
   const double dist = std::hypot(twist.dx.to<double>(), twist.dy.to<double>(),
                                  twist.dz.to<double>());
   Vector6 sigmas;
@@ -60,10 +59,9 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
-      config(config),
-      priorNoise(noiseModel::Diagonal::Sigmas(
-          // initial guess stdev: rad,rad,rad,m, m, m
-          (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
+      config(config), priorNoise(noiseModel::Diagonal::Sigmas(
+                          // initial guess stdev: rad,rad,rad,m, m, m
+                          (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
 
 std::vector<OdometryObservation> OdomListener::Update() {
   const auto odom = odomSub.ReadQueue();
