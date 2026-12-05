@@ -30,12 +30,16 @@ for sc, nz, _ in d:
         SCENARIOS.append(sc)
     if nz not in NOISES:
         NOISES.append(nz)
+# Blackout sweeps (SIM_BLACKOUT) also get drift / reacquisition jump columns
+if any(r.get("drift_max_cm") for rows in d.values() for r in rows):
+    COLS += [("drift_mean_cm", "drift cm"), ("drift_max_cm", "drift max cm"), ("jump_max_cm", "jump cm"),
+             ("settled_mean_cm", "settled cm")]
 if skipped:
     print(f"WARNING: skipped {len(skipped)} rows with no samples: " + ", ".join(skipped), file=sys.stderr)
 
 
 def cell(rows, col):
-    xs = [float(r[col]) for r in rows]
+    xs = [float(r[col]) for r in rows if r.get(col)]
     if not xs:
         return "-"
     short = f" ({len(xs)}/{len(seeds)} seeds)" if len(xs) < len(seeds) else ""

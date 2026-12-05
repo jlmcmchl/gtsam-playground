@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every scenario x noise setting: fresh gtsam-node per run, then the sim.
 # Runs JOBS pairs in parallel, each on its own NT port; launches the jar directly (no Gradle per run).
-# Usage: run_matrix.sh [OUT_DIR]   (env SCENARIOS / NOISES / SEEDS / JOBS / SIM_SPEED / SIM_VISION override;
+# Usage: run_matrix.sh [OUT_DIR]   (env SCENARIOS / NOISES / SEEDS / JOBS / SIM_SPEED / SIM_VISION / SIM_BLACKOUT override;
 #        FORCE=1 to write into an OUT_DIR that already has logs)
 # Exits non-zero if any run failed (sim error or timeout, node died, sim didn't finish) or has
 # estimates that don't line up with truth; the summary is still written.
