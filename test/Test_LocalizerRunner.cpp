@@ -74,8 +74,11 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
 
   for (int64_t t = 1'020'000'000; t <= 1'100'000'000; t += 20'000'000) {
     odom.Set(wpi::math::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
-    runner.Update();
+    EXPECT_TRUE(runner.Update());
   }
+
+  // Nothing new arrived: skip optimizing and publishing
+  EXPECT_FALSE(runner.Update());
 
   EXPECT_TRUE(readySub.Get());
   const auto pose = poseSub.GetAtomic();

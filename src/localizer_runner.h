@@ -53,6 +53,7 @@ private:
   std::deque<CameraVisionObservation> tooNewCameraObservations;
 
   bool gotInitialGuess = false;
+  bool loggedNotReady = false;
 
 public:
   explicit LocalizerRunner(LocalizerConfig config)
@@ -67,9 +68,12 @@ public:
   uint64_t lastOdomTimestamp = 0;
   uint64_t lastPriorTime = 0;
 
-  void Update() {
+  // Returns true if it optimized and published a new estimate. Nothing new
+  // (no prior, odometry or tag factor) means nothing to optimize, so it skips.
+  bool Update() {
     bool readyToOptimize = true;
     bool hadIssue = false;
+    bool newFactors = false;
 
     // don't need to wait on this because there's a hardcoded default in
     // TagModel
@@ -93,6 +97,7 @@ public:
       localizer->Optimize();
       lastOdomTimestamp = 0;
       gotInitialGuess = true;
+      newFactors = true;
       tooNewCameraObservations.clear();
       // }
     }
@@ -106,6 +111,7 @@ public:
       }
       lastOdomTimestamp = std::max(lastOdomTimestamp, it.timeUs);
       localizer->AddOdometry(it);
+      newFactors = true;
     }
 
     readyToOptimize &= lastOdomTimestamp != 0;
@@ -137,6 +143,7 @@ public:
             continue;
           }
           hadIssue |= !localizer->AddTagObservation(it);
+          newFactors = true;
         }
       }
     }
@@ -147,6 +154,7 @@ public:
       if (it->timeUs <= lastOdomTimestamp) {
         std::println("Processing a camera observation from the backlog");
         hadIssue |= !localizer->AddTagObservation(*it);
+        newFactors = true;
         it = tooNewCameraObservations.erase(
             it); // erase() returns the next valid iterator
       } else {
@@ -157,9 +165,16 @@ public:
     dataPublisher.UpdateStatus(readyToOptimize, hadIssue);
 
     if (!readyToOptimize) {
-      std::println("Not yet ready (see above) -- busywaiting");
-      std::this_thread::sleep_for(1000ms);
-      return;
+      if (!loggedNotReady) {
+        std::println("Not yet ready (see above) -- waiting for prior/odometry");
+        loggedNotReady = true;
+      }
+      return false;
+    }
+    loggedNotReady = false;
+
+    if (!newFactors) {
+      return false;
     }
 
     // localizer->Print("=========================\nAfter adding vision
@@ -169,6 +184,7 @@ public:
       localizer->Optimize();
       dataPublisher.Update();
       wpi::nt::NetworkTableInstance::GetDefault().Flush();
+      return true;
     } catch (const std::exception &e) {
       std::println("Exception optimizing: {}", e.what());
       localizer->Print();

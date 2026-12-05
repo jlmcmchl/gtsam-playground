@@ -38,8 +38,10 @@
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/DoubleTopic.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
+#include <wpi/nt/NetworkTableListener.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
+#include <wpi/util/Synchronization.hpp>
 
 #include "TagDetectionStruct.h"
 #include "TagModel.h"
@@ -98,22 +100,30 @@ int main(int argc, char **argv) {
   auto loopTimeMeasuredPub =
       inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms")
           .Publish({.sendAll = true});
-  auto loopTime = std::chrono::milliseconds(10);
   LocalizerRunner runner(config);
 
-  while (true) {
-    auto start = std::chrono::steady_clock::now();
-    runner.Update();
+  // Wake when any input under the root table changes instead of polling on a
+  // fixed period. Remote-only, so our own output publishes don't wake us.
+  wpi::nt::NetworkTableListenerPoller poller{inst};
+  const std::string inputPrefix = config.rootTableName + "/";
+  const std::string_view prefixes[] = {inputPrefix};
+  poller.AddListener(prefixes, wpi::nt::EventFlags::VALUE_REMOTE);
 
-    auto end = std::chrono::steady_clock::now();
-    const std::chrono::duration<double, std::milli> elapsed = end - start;
-    loopTimeMeasuredPub.Set(elapsed.count());
-    auto sleepTime = loopTime - elapsed;
-    if (sleepTime < 0ms) {
-      std::println("Loop took too long! {}ms", elapsed.count());
-      sleepTime = 0ms;
+  while (true) {
+    // Timeout is only a safety net; a spurious wake finds nothing and skips.
+    bool timedOut = false;
+    wpi::util::WaitForObject(poller.GetHandle(), 1.0, &timedOut);
+    // Drain before Update() so data arriving mid-update re-signals the poller
+    poller.ReadQueue();
+
+    auto start = std::chrono::steady_clock::now();
+    if (!runner.Update()) {
+      continue;
     }
-    std::this_thread::sleep_for(sleepTime);
+
+    const std::chrono::duration<double, std::milli> elapsed =
+        std::chrono::steady_clock::now() - start;
+    loopTimeMeasuredPub.Set(elapsed.count());
   }
 
   return 0;
