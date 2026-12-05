@@ -29,19 +29,19 @@ We need to cross-compile opencv into a prefix, then we can build the project.
 ```bash
 export WORK=$(pwd)
 # in this case we're doing x86->arm64 crosscompilation
-wget "https://github.com/wpilibsuite/opensdk/releases/download/v2025-1/arm64-bookworm-2025-x86_64-linux-gnu-Toolchain-12.2.0.tgz"
-tar xvf arm64-bookworm-2025-x86_64-linux-gnu-Toolchain-12.2.0.tgz
+wget "https://github.com/wpilibsuite/opensdk/releases/download/v2027-1/arm64-trixie-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz"
+tar xvf arm64-trixie-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz
 mkdir prefix
 
 git clone https://github.com/opencv/opencv -b 4.11.0 --depth 1
 cd opencv && mkdir build && cd build
-cmake .. -GNinja -DCMAKE_TOOLCHAIN_FILE=$WORK/bookworm/toolchain-config.cmake -DCMAKE_INSTALL_PREFIX=$WORK/prefix -DBUILD_SHARED_LIBS=off -DBUILD_opencv_ml=OFF -DBUILD_opencv_objdetect=off -DBUILD_opencv_dnn=off -DBUILD_opencv_apps=off -DBUILD_TESTS=off -DBUILD_PERF_TESTS=off -DWITH_PROTOBUF=OFF
+cmake .. -GNinja -DCMAKE_TOOLCHAIN_FILE=$WORK/trixie/toolchain-config.cmake -DCMAKE_INSTALL_PREFIX=$WORK/prefix -DBUILD_SHARED_LIBS=off -DBUILD_opencv_ml=OFF -DBUILD_opencv_objdetect=off -DBUILD_opencv_dnn=off -DBUILD_opencv_apps=off -DBUILD_TESTS=off -DBUILD_PERF_TESTS=off -DWITH_PROTOBUF=OFF
 ninja -j10 install
 
 cd $WORK
 git clone https://github.com/the-gearheads/gtsam-playground -b other-stuff
 cd gtsam-playground && mkdir build && cd build
-cmake .. -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE=$WORK/bookworm/toolchain-config.cmake -DCMAKE_FIND_ROOT_PATH=$WORK/prefix
+cmake .. -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE=$WORK/trixie/toolchain-config.cmake -DCMAKE_FIND_ROOT_PATH=$WORK/prefix
 ninja -j10
 ```
 
