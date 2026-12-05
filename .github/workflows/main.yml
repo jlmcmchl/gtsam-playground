@@ -2,11 +2,11 @@ name: CMake
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "other-stuff" ]
     tags:
       - 'v*'
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "other-stuff" ]
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
@@ -49,6 +49,10 @@ jobs:
     - name: Build shared gtsam-node
       # Build your program with the given configuration
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} ${{ (startsWith(matrix.arch-name, 'windowx86-64') && '--config Release') || '' }}
+
+    - name: Run unit tests
+      # tests read test/resources by relative path, so run from the repo root
+      run: ./build/bin/localizer_test
 
     - uses: actions/upload-artifact@master
       with:
@@ -126,6 +130,9 @@ jobs:
     - name: Build shared gtsam-node
       # Build your program with the given configuration
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
+
+    - name: Run unit tests
+      run: ./build/bin/${{env.BUILD_TYPE}}/localizer_test.exe
 
     - uses: actions/upload-artifact@master
       with:
