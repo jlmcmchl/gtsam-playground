@@ -34,7 +34,7 @@ jobs:
 
     - name: Fetch tags
       run: git fetch --tags --force
-    - run: git describe --tags
+    - run: git describe --tags --always
 
     - name: Install deps
       run: |
@@ -71,7 +71,7 @@ jobs:
         fetch-depth: 0
     - name: Fetch tags
       run: git fetch --tags --force
-    - run: git describe --tags
+    - run: git describe --tags --always
     - uses: pguyot/arm-runner-action@v2
       with:
         base_image: raspios_lite_arm64:latest
@@ -117,7 +117,7 @@ jobs:
 
     - name: Fetch tags
       run: git fetch --tags --force
-    - run: git describe --tags
+    - run: git describe --tags --always
 
     - name: Setup cmake
       uses: jwlawson/actions-setup-cmake@v1.13
