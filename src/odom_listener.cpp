@@ -61,13 +61,15 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
-      slipSub(wpi::nt::NetworkTableInstance::GetDefault()
-                  .GetDoubleTopic(config.rootTableName + "/input/odom_slip_scale")
-                  .Subscribe(1.0, {
-                                      .pollStorage = 100,
-                                      .sendAll = true,
-                                      .keepDuplicates = true,
-                                  })),
+      slipSub(
+          wpi::nt::NetworkTableInstance::GetDefault()
+              .GetDoubleTopic(config.rootTableName + "/input/odom_slip_scale")
+              .Subscribe(1.0,
+                         {
+                             .pollStorage = 100,
+                             .sendAll = true,
+                             .keepDuplicates = true,
+                         })),
       config(config), priorNoise(noiseModel::Diagonal::Sigmas(
                           // initial guess stdev: rad,rad,rad,m, m, m
                           (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
