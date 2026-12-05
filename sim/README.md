@@ -12,6 +12,7 @@ Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the
   Stock photonlib renders frames 0-20 ms away from their timestamps.
 - gtsam-node built at `../build/bin/gtsam-node` (override with `NODE=`).
 - `wpilog2json` on PATH for the analysis scripts.
+- GNU `timeout` (on macOS: `brew install coreutils`).
 
 ## Run
 ```sh
@@ -21,4 +22,6 @@ SIM_VISION=limited ./run_matrix.sh logs/limited # one camera, 20 ft, hub tags on
 ./build_report.py logs/matrix                   # logs/matrix/report.html
 ```
 Each run starts its own node on its own NT port (`GTSAM_NT_PORT`). Results go to
-`OUT/summary.csv`; logs are git-ignored.
+`OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The runner refuses an
+`OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run failed or has
+estimates that don't line up with truth (`unmatched` column).

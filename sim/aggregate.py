@@ -14,17 +14,32 @@ SCENARIOS = ["straight", "strafe", "spin", "stationary", "square", "mixed"]
 COLS = [("pos_rms_cm", "rms cm"), ("pos_max_cm", "max cm"), ("hdg_max_deg", "hdg max°")]
 
 d = collections.defaultdict(list)
+skipped = []
+seeds = set()
 for r in csv.DictReader(open(sys.argv[1])):
-    if r["n"] == "0":
-        continue
     scenario, rest = r["run"].split("_", 1)
-    noise = rest.rsplit("_", 1)[0]  # drop _s<seed>
+    noise, seed = rest.rsplit("_", 1)
+    seeds.add(seed)
+    if r["n"] == "0":
+        skipped.append(f"{r['run']} {r['estimator']}")
+        continue
     d[(scenario, noise, r["estimator"])].append(r)
+# Settings not in the lists above still get rows/sections, after the known ones
+for sc, nz, _ in d:
+    if sc not in SCENARIOS:
+        SCENARIOS.append(sc)
+    if nz not in NOISES:
+        NOISES.append(nz)
+if skipped:
+    print(f"WARNING: skipped {len(skipped)} rows with no samples: " + ", ".join(skipped), file=sys.stderr)
 
 
 def cell(rows, col):
     xs = [float(r[col]) for r in rows]
-    return f"{st.mean(xs):.2f} ± {(max(xs) - min(xs)) / 2:.2f}" if xs else "-"
+    if not xs:
+        return "-"
+    short = f" ({len(xs)}/{len(seeds)} seeds)" if len(xs) < len(seeds) else ""
+    return f"{st.mean(xs):.2f} ± {(max(xs) - min(xs)) / 2:.2f}{short}"
 
 
 print("Mean ± half-range over seeds.\n")

@@ -32,6 +32,7 @@ public class Robot extends TimedRobot {
     private final GtsamInterface gtsam = new GtsamInterface();
     private final Timer phaseTimer = new Timer();
     private volatile Phase phase = Phase.WAIT_FOR_NODE;
+    private int exitCode = 0;
     private Thread clockThread;
     private final double speed = Double.parseDouble(System.getenv().getOrDefault("SIM_SPEED", "1"));
 
@@ -118,6 +119,13 @@ public class Robot extends TimedRobot {
                             if (phase == Phase.RUN) gtsam.sendVisionEst(pose, ts);
                         });
 
+        // Exactly one gtsam-node per run: a second client (e.g. a node left over from another sweep
+        // on this port) would publish estimates into this run's log
+        int clients = NetworkTableInstance.getDefault().getConnections().length;
+        if (phase != Phase.DONE && clients > 1) {
+            fail(clients + " NT clients connected, expected one gtsam-node");
+        }
+
         switch (phase) {
             case WAIT_FOR_NODE -> {
                 if (NetworkTableInstance.getDefault().getConnections().length > 0) {
@@ -125,8 +133,7 @@ public class Robot extends TimedRobot {
                     gtsam.sendLayout(Constants.Vision.kTagLayout);
                     next(Phase.SEND_PRIOR);
                 } else if (phaseTimer.hasElapsed(60)) {
-                    DataLogManager.log("gtsam-node never connected");
-                    finish();
+                    fail("gtsam-node never connected");
                 }
             }
             case SEND_PRIOR -> {
@@ -148,7 +155,7 @@ public class Robot extends TimedRobot {
             }
             case DONE -> {
                 // Exiting while the clock thread is inside the HAL aborts the process
-                if (clockThread == null || !clockThread.isAlive()) System.exit(0);
+                if (clockThread == null || !clockThread.isAlive()) System.exit(exitCode);
             }
         }
         NetworkTableInstance.getDefault().flush();
@@ -173,11 +180,21 @@ public class Robot extends TimedRobot {
         phaseTimer.restart();
     }
 
+    /** End the run. Logs "done", which run_matrix.sh checks for. */
     private void finish() {
         phase = Phase.DONE;
         DataLogManager.log("done");
         DataLogManager.stop();
-        if (clockThread == null) System.exit(0);
+        if (clockThread == null) System.exit(exitCode);
+    }
+
+    /** End the run with a non-zero exit code, without logging "done". */
+    private void fail(String why) {
+        phase = Phase.DONE;
+        exitCode = 1;
+        DataLogManager.log("FAILED: " + why);
+        DataLogManager.stop();
+        if (clockThread == null) System.exit(exitCode);
     }
 
     @Override

@@ -48,14 +48,16 @@ def load(log):
 
 def score(est, truth):
     pos, hdg = [], []
+    unmatched = 0
     for t, (x, y, h) in est.items():
         if t not in truth:
+            unmatched += 1
             continue
         X, Y, H = truth[t]
         pos.append(math.hypot(x - X, y - Y))
         hdg.append(abs((h - H + math.pi) % (2 * math.pi) - math.pi))
     if not pos:
-        return None
+        return {"n": 0, "unmatched": unmatched}
     rms = math.sqrt(sum(e * e for e in pos) / len(pos))
     return {
         "n": len(pos),
@@ -64,6 +66,7 @@ def score(est, truth):
         "pos_final_cm": pos[-1] * 100,
         "hdg_max_deg": math.degrees(max(hdg)),
         "hdg_final_deg": math.degrees(hdg[-1]),
+        "unmatched": unmatched,
     }
 
 
@@ -71,21 +74,24 @@ def main():
     logs = [a for a in sys.argv[1:] if not a.startswith("--")]
     csv = "--csv" in sys.argv
     if csv:
-        print("run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg")
+        print("run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg,unmatched")
     for log in logs:
         run = os.path.basename(log).removesuffix(".wpilog")
         s = load(log)
         for est in ("odom_only", "wpilib_est", "gtsam"):
             r = score(s[est], s["truth"])
-            if r is None:
-                print(f"{run},{est},0" if csv else f"{run:28s} {est:11s} no matching samples")
+            if r["n"] == 0:
+                print(f"{run},{est},0,,,,,,{r['unmatched']}" if csv
+                      else f"{run:28s} {est:11s} no matching samples ({r['unmatched']} unmatched)")
                 continue
             if csv:
-                print(f"{run},{est},{r['n']}," + ",".join(f"{r[k]:.3f}" for k in list(r)[1:]))
+                print(f"{run},{est},{r['n']}," + ",".join(f"{r[k]:.3f}" for k in list(r)[1:-1])
+                      + f",{r['unmatched']}")
             else:
                 print(
                     f"{run:28s} {est:11s} n={r['n']:5d}  pos rms {r['pos_rms_cm']:6.2f} max {r['pos_max_cm']:6.2f}"
                     f" final {r['pos_final_cm']:6.2f} cm   hdg max {r['hdg_max_deg']:5.2f} final {r['hdg_final_deg']:5.2f} deg"
+                    f"  unmatched {r['unmatched']}"
                 )
 
 
