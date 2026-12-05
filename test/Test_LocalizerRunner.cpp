@@ -103,8 +103,9 @@ TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
   auto prior =
       inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
           .Publish();
-  auto odom = inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
-                  .Publish({.keepDuplicates = true});
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
 
   prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
   int64_t t = 1'000'000'000;
