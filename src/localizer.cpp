@@ -33,13 +33,17 @@ using symbol_shorthand::X;
 constexpr int NUM_CORNERS = 4;
 
 Localizer::Localizer() {
-  ISAM2Params parameters;
-  // parameters.relinearizeThreshold = 0.01;
-  // parameters.relinearizeSkip = 1;
-  // parameters.cacheLinearizedFactors = false;
-  // parameters.enableDetailedResults = true;
-  parameters.findUnusedFactorSlots = true;
-  parameters.print();
+  IncrementalFixedLagSmootherParams parameters;
+  // parameters.isam2.relinearizeThreshold = 0.01;
+  // parameters.isam2.relinearizeSkip = 1;
+  // parameters.isam2.cacheLinearizedFactors = false;
+  // parameters.isam2.enableDetailedResults = true;
+  parameters.isam2.findUnusedFactorSlots = true;
+  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
+  parameters.newestKeysLast = false;
+  parameters.isam2.print();
 
   // TODO: make sure that timestamps in units of uS doesn't cause numerical
   // precision issues
@@ -59,8 +63,10 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
+  // smootherParams(), not params(): params() is only the iSAM2 part and would
+  // silently restore newestKeysLast = true.
   smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.params());
+                                              smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();
