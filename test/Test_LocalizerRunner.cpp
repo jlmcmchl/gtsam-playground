@@ -74,11 +74,64 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
 
   for (int64_t t = 1'020'000'000; t <= 1'100'000'000; t += 20'000'000) {
     odom.Set(wpi::math::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
-    runner.Update();
+    EXPECT_TRUE(runner.Update());
   }
+
+  // Nothing new arrived: skip optimizing and publishing
+  EXPECT_FALSE(runner.Update());
 
   EXPECT_TRUE(readySub.Get());
   const auto pose = poseSub.GetAtomic();
   ASSERT_NE(pose.time, 0);
   EXPECT_NEAR(pose.value.X().value(), 0.05, 1e-3);
+}
+
+// An optimizer exception must not kill the node: the runner restarts the
+// smoother from the last published pose and keeps producing estimates.
+TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  const std::string root = "/runner_recover_test";
+
+  LocalizerConfig config;
+  config.rootTableName = root;
+  config.rotNoise = {0.01, 0.01, 0.01};
+  config.transNoise = {0.01, 0.01, 0.01};
+  LocalizerRunner runner(config);
+
+  auto issueSub =
+      inst.GetBooleanTopic(root + "/output/had_issue").Subscribe(false);
+  auto poseSub =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/output/optimized_pose")
+          .Subscribe({});
+  auto prior =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
+          .Publish();
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
+
+  prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
+  int64_t t = 1'000'000'000;
+  auto step = [&](wpi::units::meter_t dx) {
+    t += 20'000'000;
+    odom.Set(wpi::math::Twist3d{dx, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+    runner.Update();
+  };
+
+  for (int i = 0; i < 5; i++)
+    step(0.01_m);
+  ASSERT_FALSE(issueSub.Get());
+
+  // A NaN twist makes the linear system indeterminant inside ISAM2
+  step(wpi::units::meter_t{std::nan("")});
+  EXPECT_TRUE(issueSub.Get());
+
+  for (int i = 0; i < 5; i++)
+    step(0.01_m);
+
+  EXPECT_FALSE(issueSub.Get());
+  const auto pose = poseSub.GetAtomic();
+  EXPECT_EQ(pose.time, t + 999);
+  // 5 steps before the failure, the failed step is dropped, 5 after
+  EXPECT_NEAR(pose.value.X().value(), 0.10, 1e-3);
 }
