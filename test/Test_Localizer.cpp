@@ -24,6 +24,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <print>
+
 #include "TagModel.h"
 #include "localizer.h"
 
@@ -300,4 +303,33 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
 
   const Pose3 est = localizer.GetLatestWorldToBody();
   EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
+}
+
+// Odometry that reports a climb (1 cm and 0.5 deg of pitch per step, e.g. a
+// tilted gyro or bumps) with no vision. Without the planar prior z ends 1 m
+// off and roll/pitch 29/40 deg after 100 steps; the prior holds them to 4 cm
+// and 2.3 deg while yaw still follows odometry.
+TEST(LocalizerTest, PlanarPriorHoldsZRollPitch) {
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.005), Vector3::Constant(0.01);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+  const Pose3 step{Rot3::Rz(0.01) * Rot3::Ry(0.0087), Point3{0.05, 0, 0.01}};
+
+  Localizer localizer;
+  localizer.Reset(Pose3(), noiseModel::Isotropic::Sigma(6, 0.01), 1);
+  for (uint64_t i = 1; i <= 100; i++) {
+    localizer.AddOdometry({i * 20'000, step, odomNoise});
+    localizer.Optimize();
+  }
+
+  const Pose3 est = Pose3dToGtsamPose3(localizer.GetPoseHistory().back());
+  std::println("final z {:.3f} m roll {:.2f} pitch {:.2f} yaw {:.2f} deg",
+               est.z(), est.rotation().roll() * 180 / M_PI,
+               est.rotation().pitch() * 180 / M_PI,
+               est.rotation().yaw() * 180 / M_PI);
+  EXPECT_LT(std::abs(est.z()), 0.1);
+  EXPECT_LT(std::abs(est.rotation().roll()), 0.05);
+  EXPECT_LT(std::abs(est.rotation().pitch()), 0.05);
+  // yaw is free: 100 x 0.01 rad
+  EXPECT_NEAR(est.rotation().yaw(), 1.0, 0.02);
 }
