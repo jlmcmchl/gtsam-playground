@@ -340,8 +340,7 @@ TEST(LocalizerTest, MountsKeepUpdatesIncremental) {
       for (const Point3 &c : worldPcorners)
         corners.push_back(camera.project(c));
       localizer.AddTagObservation({t - 10'000, 10, corners, Cal3_S2_(K), mount,
-                                   noiseModel::Isotropic::Sigma(2, 1.0),
-                                   name});
+                                   noiseModel::Isotropic::Sigma(2, 1.0), name});
     }
     localizer.Optimize();
     // past the lag the window holds ~250 variables
