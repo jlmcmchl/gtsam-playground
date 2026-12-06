@@ -59,7 +59,7 @@ encoder quantization. Out of scope: collisions, wheel slip under hard accelerati
 
 ## Analysis
 - [x] Extract truth, raw odometry, gtsam estimate, WPILib estimate per run
-- [ ] Metrics: position/heading error over time, RMS and max, drift between tag sightings
+- [x] Metrics: position/heading error over time, RMS and max, drift between tag sightings. Blackout runs add drift at the end of each blackout, max error step within 0.5 s after it, and error 0.5 s after (`analyze.py`, `aggregate.py`)
 - [x] Summary table: how the model handles each error source (first pass, single run each)
 - [x] WPILib baseline fixed: Vision rewrite had dropped the photonlib example's std-dev heuristic (flat 1 m for every estimate); restored, swept again (`logs/matrix3`, 120/120)
 - [x] HTML report: `./build_report.py logs/<sweep>` writes `logs/<sweep>/report.html` (summary dot plots for all three estimators, per-run path + error charts)
@@ -73,12 +73,13 @@ encoder quantization. Out of scope: collisions, wheel slip under hard accelerati
 - [x] PR #2 vision interpolation: node built with its two commits reverted (`build/bin/gtsam-node-nopr2`, nearest-state snapping), full sweep `logs/matrix4_nopr2` (180/180) and limited `logs/limited_nopr2` (90/90). Accurate odometry: 0.03-0.05 cm with vs 0.2-1.4 cm without; spin 1.35 cm / 1.3 deg -> 0.03 cm / 0.02 deg; figure-8 0.94 -> 0.04 cm. Big odometry errors dominate and the two match. Page: `logs/pr2_report.html`
 - [x] Comparison pages: `build_report.py DIR --base BASE --page pages/prN.json --out FILE` adds gtsam from BASE as a dashed fourth series
 - [x] Vision outliers (`outlier`, not in `all`): per detection sent to gtsam, 3% get a neighbouring tag's ID and 5% get one corner moved 20-60 px (70-130 and 110-240 per run). WPILib still sees clean frames. Node without a robust kernel: straight 14 cm RMS / 104 cm max, figure-8 42-62 cm RMS and one seed diverged (z 4 m, flipped) then crashed on an indeterminant system. Kernel comparison in the robust vision noise node PR
-- [ ] Write up findings
+- [x] Vision blackouts (`SIM_BLACKOUT=DARK/VISIBLE` seconds, both estimators get nothing while dark; logged as `/sim/blackout`). 3/3 sweep, STRAIGHT/SQUARE/MIXED x none/wear/carpet+/all x 3 seeds, default and k10 configs (72/72). Drift per 3 s gap is the same for both estimators and raw odometry (4-37 cm mean); gtsam then snaps back in one step (up to 41 cm with k10, 79 cm default) and is 0.1-4 cm off 0.5 s later (k10) vs WPILib 4-22 cm. Default config overshoots on figure-8 (86 cm worst vs 55 cm drift); k10 doesn't and beats WPILib on RMS everywhere. Details in `FINDINGS.md`
+- [x] Write up findings: `FINDINGS.md`
 
 ## Open issues from the first matrix
 - [x] gtsam heading error scaled with rotation rate: sim artifact, not the node. Measured signed time offsets: both estimators led truth by ~10 ms, then trailed by ~10 ms after reordering, following the camera frames. Two causes: (1) Robot.simulationPeriodic gave VisionSystemSim the post-step pose (frames 20 ms ahead); (2) photonlib v2026.3.4 VisionSystemSim.update renders from the frame's scheduled time - latency while PhotonCameraSim.process stamps capture as now - latency (frames 0-20 ms behind, 10 ms mean). Fixed by feeding vision before the physics step and driving the camera sims ourselves, rendering at now - latency. Offsets now 0.0 ms for vision, WPILib and gtsam. Upstream photonlib bug worth reporting
 - [x] No-noise odometry isn't exact in STRAFE (1.25 cm) and MIXED (2.1 cm): cause was 1024-count steer encoders truncating angles; now exact (0.00 cm), quantization is a separate `quant` source
-- [ ] Vision is nearly always available, so the odometry model is barely exercised: add vision blackout windows and measure drift during gaps + jump on reacquisition
+- [x] Vision is nearly always available, so the odometry model is barely exercised: add vision blackout windows and measure drift during gaps + jump on reacquisition (`SIM_BLACKOUT`, see Analysis)
 - [x] Single runs: run-to-run variation (~1 cm) is as large as the effects: full sweep with 3 seeds (`logs/matrix2`, 120/120 runs, 3m20s at JOBS=12 SIM_SPEED=2), mean ± half-range in `logs/matrix2/aggregate.txt`
 - [x] Node bug found by the sweep: a tag layout arriving in the same update as the prior discarded the prior (node never ready). Fixed locally by handling the layout first; candidate PR
 - [x] Run ports collided with macOS AirPlay (7000); moved to 20000+

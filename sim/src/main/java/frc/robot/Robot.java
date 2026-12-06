@@ -1,5 +1,6 @@
 package frc.robot;
 
+import org.wpilib.networktables.BooleanPublisher;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.system.DataLogManager;
 import org.wpilib.framework.TimedRobot;
@@ -13,7 +14,8 @@ import frc.robot.subsystems.drivetrain.SwerveDrive;
 
 /**
  * Headless scenario runner. Env: SIM_SCENARIO, SIM_NOISE, SIM_SEED, SIM_LOG_DIR, SIM_LOG_NAME,
- * SIM_NT_PORT, SIM_SPEED (sim seconds per wall second, default 1). Waits for
+ * SIM_NT_PORT, SIM_SPEED (sim seconds per wall second, default 1), SIM_BLACKOUT (DARK/VISIBLE
+ * seconds: once driving starts, cameras alternate VISIBLE s on then DARK s off). Waits for
  * gtsam-node to connect, sends the tag layout, then the true start pose as the prior, runs the
  * scenario, and exits.
  */
@@ -35,6 +37,10 @@ public class Robot extends TimedRobot {
     private int exitCode = 0;
     private Thread clockThread;
     private final double speed = Double.parseDouble(System.getenv().getOrDefault("SIM_SPEED", "1"));
+    private final double[] blackout = parseBlackout(System.getenv("SIM_BLACKOUT"));
+    // Logged each RUN loop so analyze.py can find the windows
+    private final BooleanPublisher blackoutPub =
+            NetworkTableInstance.getDefault().getBooleanTopic("/sim/blackout").publish();
 
     public Robot() {
         // Own NT port per run so several sim+node pairs can run in parallel
@@ -112,12 +118,16 @@ public class Robot extends TimedRobot {
     @Override
     public void robotPeriodic() {
         drivetrain.periodic();
+        // Poll even when dark so frames captured in a blackout are dropped, not delivered after it
+        boolean dark = isDark();
         var frames =
                 vision.poll(
                         (pose, ts, stdDevs) -> {
+                            if (dark) return;
                             drivetrain.addVisionMeasurement(pose, ts, stdDevs);
                             if (phase == Phase.RUN) gtsam.sendVisionEst(pose, ts);
                         });
+        if (dark) frames.clear();
 
         // Exactly one gtsam-node per run: a second client (e.g. a node left over from another sweep
         // on this port) would publish estimates into this run's log
@@ -151,6 +161,7 @@ public class Robot extends TimedRobot {
                 gtsam.sendOdom(drivetrain.getOdomTwist(), t);
                 for (var f : frames) gtsam.sendFrame(f);
                 gtsam.sendTruth(drivetrain.getSimPose(), drivetrain.getPose(), t);
+                if (blackout != null) blackoutPub.set(dark, t);
                 if (phaseTimer.hasElapsed(scenario.durationSeconds + 2.0)) finish();
             }
             case DONE -> {
@@ -173,6 +184,20 @@ public class Robot extends TimedRobot {
             }
         }
         drivetrain.driveTrueFieldRelative(0, 0, 0);
+    }
+
+    /** "DARK/VISIBLE" seconds, or null when unset. */
+    private static double[] parseBlackout(String s) {
+        if (s == null || s.isEmpty()) return null;
+        var p = s.split("/");
+        return new double[] {Double.parseDouble(p[0]), Double.parseDouble(p[1])};
+    }
+
+    /** In a blackout window: cycles start at drive start (1 s into RUN) with VISIBLE seconds of vision. */
+    private boolean isDark() {
+        if (blackout == null || phase != Phase.RUN) return false;
+        double t = phaseTimer.get() - 1.0;
+        return t >= 0 && t % (blackout[0] + blackout[1]) >= blackout[1];
     }
 
     private void next(Phase p) {
