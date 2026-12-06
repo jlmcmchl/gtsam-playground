@@ -281,12 +281,18 @@ TEST(LocalizerTest, LearnsOdometryScale) {
   Localizer localizer;
   localizer.Reset(start, noiseModel::Diagonal::Sigmas(priorSigma), 1);
   for (uint64_t t = 20'000; t <= 3'000'000; t += 20'000) {
+    std::printf("DBG odom %llu\n", (unsigned long long)t);
     localizer.AddOdometry({t, reportedStep, odomNoise});
     if (t % 100'000 == 0) {
       PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
       std::vector<Point2> corners;
-      for (const Point3 &c : TagModel::WorldToCorners(10).value())
+      for (const Point3 &c : TagModel::WorldToCorners(10).value()) {
+        const Point3 pc = camera.pose().transformTo(c);
+        std::printf("DBG corner w=(%.3f %.3f %.3f) cam=(%.3f %.3f %.3f)\n",
+                    c.x(), c.y(), c.z(), pc.x(), pc.y(), pc.z());
         corners.push_back(camera.project(c));
+      }
+      std::printf("DBG addtag\n");
       ASSERT_TRUE(localizer.AddTagObservation(
           {t - 10'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
     }
