@@ -28,8 +28,8 @@
 #include <optional>
 
 #include "TagModel.h"
-#include "gtsam/nonlinear/Expression.h"
 #include "gtsam/nonlinear/BayesTreeMarginalizationHelper.h"
+#include "gtsam/nonlinear/Expression.h"
 
 using namespace gtsam;
 using symbol_shorthand::S;
@@ -56,11 +56,9 @@ static Pose3 ScaleTranslation(const Pose3 &delta, double s,
   return Pose3(delta.rotation(), s * delta.translation());
 }
 
-FixedLagSmoother::Result
-NewestLastSmoother::update(const NonlinearFactorGraph &newFactors,
-                           const Values &newTheta,
-                           const KeyTimestampMap &timestamps,
-                           const FactorIndices &factorsToRemove) {
+FixedLagSmoother::Result NewestLastSmoother::update(
+    const NonlinearFactorGraph &newFactors, const Values &newTheta,
+    const KeyTimestampMap &timestamps, const FactorIndices &factorsToRemove) {
   // Same steps as IncrementalFixedLagSmoother::update, plus group 2. With
   // nothing to marginalize, no groups: iSAM2 then orders new keys last itself.
   // ponytail: a copy of gtsam's update (4.3); fixes to it upstream won't reach
@@ -125,8 +123,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
-  smootherISAM2 = NewestLastSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.params());
+  smootherISAM2 =
+      NewestLastSmoother(smootherISAM2.smootherLag(), smootherISAM2.params());
 
   graph.resize(0);
   currentEstimate.clear();

@@ -327,8 +327,7 @@ TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
   Probe localizer;
   localizer.Reset(truth(0), noiseModel::Isotropic::Sigma(6, 0.1), 1);
   for (uint64_t t = 20'000; t <= 8'000'000; t += 20'000) {
-    localizer.AddOdometry(
-        {t, truth(t - 20'000).between(truth(t)), odomNoise});
+    localizer.AddOdometry({t, truth(t - 20'000).between(truth(t)), odomNoise});
     if (t % 100'000 == 0) {
       PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
       std::vector<Point2> corners;
