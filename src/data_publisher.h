@@ -32,7 +32,6 @@
 #include <wpi/math/geometry/Pose3d.hpp>
 #include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
-#include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
 
 #include "TagDetectionStruct.h"
@@ -59,8 +58,6 @@ private:
 
   // field-robot optimized pose
   wpi::nt::StructPublisher<wpi::math::Pose3d> optimizedPosePub;
-  // Trajectory over an arbitrary past time
-  wpi::nt::StructArrayPublisher<wpi::math::Pose3d> trajectoryHistoryPub;
   // standard deviations on rx ry rz tx ty tz
   wpi::nt::DoubleArrayPublisher stdDevPub;
   wpi::nt::BooleanPublisher readyToOptimizePub;

@@ -42,13 +42,6 @@ DataPublisher::DataPublisher(std::string rootTable,
                                .sendAll = true,
                                .keepDuplicates = true,
                            })),
-      trajectoryHistoryPub(wpi::nt::NetworkTableInstance::GetDefault()
-                               .GetStructArrayTopic<wpi::math::Pose3d>(
-                                   rootTable + "/output/optimized_traj")
-                               .Publish({
-                                   .sendAll = true,
-                                   .keepDuplicates = true,
-                               })),
       stdDevPub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetDoubleArrayTopic(rootTable + "/output/pose_stddev")
                     .Publish({
@@ -89,13 +82,6 @@ void DataPublisher::Update() {
     auto mat = localizer->GetPoseComponentStdDevs();
     std::vector<double> vec(mat.data(), mat.data() + mat.rows() * mat.cols());
     stdDevPub.Set(vec, time);
-  }
-  {
-    static int i;
-    i++;
-
-    // if (i % 3 == 2)
-    //   trajectoryHistoryPub.Set(localizer->GetPoseHistory());
   }
 }
 
