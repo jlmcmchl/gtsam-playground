@@ -285,8 +285,8 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
     //                             rot.x(), rot.y(), rot.z()};
 
     ret.emplace_back(wpi::math::Translation3d{wpi::units::meter_t{est.x()},
-                                        wpi::units::meter_t{est.y()},
-                                        wpi::units::meter_t{est.z()}},
+                                              wpi::units::meter_t{est.y()},
+                                              wpi::units::meter_t{est.z()}},
                      wpi::math::Rotation3d{est.rotation().matrix()});
   }
   // fmt::println("i={}", i);

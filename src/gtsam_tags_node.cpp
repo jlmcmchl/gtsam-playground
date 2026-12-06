@@ -24,13 +24,13 @@
 
 #include <charconv>
 #include <cstdlib>
+#include <deque>
 #include <iostream>
 #include <memory>
 #include <print>
 #include <string_view>
 #include <system_error>
 #include <thread>
-#include <deque>
 
 #include <wpi/math/geometry/Rotation3d.hpp>
 #include <wpi/math/geometry/struct/Pose3dStruct.hpp>
@@ -71,7 +71,8 @@ int main(int argc, char **argv) {
   LocalizerConfig config = ParseConfig(configPath);
   config.print("Loaded config:");
 
-  wpi::nt::NetworkTableInstance inst = wpi::nt::NetworkTableInstance::GetDefault();
+  wpi::nt::NetworkTableInstance inst =
+      wpi::nt::NetworkTableInstance::GetDefault();
 
   inst.StopServer();
   // GTSAM_NT_PORT overrides the server port, e.g. to run several sim + node
@@ -94,10 +95,12 @@ int main(int argc, char **argv) {
                ntPort);
   inst.SetServer(config.ntServerURI.c_str(), ntPort);
   inst.StartClient("gtsam-meme");
-  auto loopTimeMeasuredPub = inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms").Publish({ .sendAll = true });
+  auto loopTimeMeasuredPub =
+      inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms")
+          .Publish({.sendAll = true});
   auto loopTime = std::chrono::milliseconds(10);
   LocalizerRunner runner(config);
-  
+
   while (true) {
     auto start = std::chrono::steady_clock::now();
     runner.Update();

@@ -9,6 +9,7 @@ Compares at the odometry timestamps (truth is logged at the same times):
   optimized_pose  gtsam-node output
 Reads logs with the wpilog2json CLI; structs are decoded here from raw bytes.
 """
+
 import json
 import math
 import os
@@ -74,19 +75,27 @@ def main():
     logs = [a for a in sys.argv[1:] if not a.startswith("--")]
     csv = "--csv" in sys.argv
     if csv:
-        print("run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg,unmatched")
+        print(
+            "run,estimator,n,pos_rms_cm,pos_max_cm,pos_final_cm,hdg_max_deg,hdg_final_deg,unmatched"
+        )
     for log in logs:
         run = os.path.basename(log).removesuffix(".wpilog")
         s = load(log)
         for est in ("odom_only", "wpilib_est", "gtsam"):
             r = score(s[est], s["truth"])
             if r["n"] == 0:
-                print(f"{run},{est},0,,,,,,{r['unmatched']}" if csv
-                      else f"{run:28s} {est:11s} no matching samples ({r['unmatched']} unmatched)")
+                print(
+                    f"{run},{est},0,,,,,,{r['unmatched']}"
+                    if csv
+                    else f"{run:28s} {est:11s} no matching samples ({r['unmatched']} unmatched)"
+                )
                 continue
             if csv:
-                print(f"{run},{est},{r['n']}," + ",".join(f"{r[k]:.3f}" for k in list(r)[1:-1])
-                      + f",{r['unmatched']}")
+                print(
+                    f"{run},{est},{r['n']},"
+                    + ",".join(f"{r[k]:.3f}" for k in list(r)[1:-1])
+                    + f",{r['unmatched']}"
+                )
             else:
                 print(
                     f"{run:28s} {est:11s} n={r['n']:5d}  pos rms {r['pos_rms_cm']:6.2f} max {r['pos_max_cm']:6.2f}"

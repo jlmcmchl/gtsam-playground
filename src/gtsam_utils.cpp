@@ -61,8 +61,9 @@ gtsam::Point2_ PredictLandmarkImageLocation(gtsam::Pose3_ worldTbody_fac,
 }
 
 wpi::math::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose) {
-  return wpi::math::Pose3d{wpi::math::Translation3d{wpi::units::meter_t{pose.x()},
-                                        wpi::units::meter_t{pose.y()},
-                                        wpi::units::meter_t{pose.z()}},
-                     wpi::math::Rotation3d{pose.rotation().matrix()}};
+  return wpi::math::Pose3d{
+      wpi::math::Translation3d{wpi::units::meter_t{pose.x()},
+                               wpi::units::meter_t{pose.y()},
+                               wpi::units::meter_t{pose.z()}},
+      wpi::math::Rotation3d{pose.rotation().matrix()}};
 }

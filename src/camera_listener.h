@@ -32,12 +32,12 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/core.hpp>
 #include <wpi/math/geometry/Pose3d.hpp>
 #include <wpi/math/geometry/Transform3d.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
-#include <opencv2/core.hpp>
 
 #include "TagDetectionStruct.h"
 #include "config.h"

@@ -71,7 +71,8 @@ public:
     bool readyToOptimize = true;
     bool hadIssue = false;
 
-    // don't need to wait on this because there's a hardcoded default in TagModel
+    // don't need to wait on this because there's a hardcoded default in
+    // TagModel
     if (const auto layout = configListener.NewTagLayout()) {
       std::println("Got new tag layout");
 
@@ -79,7 +80,8 @@ public:
 
       // Reset initial guess tracking since we got a new layout and our factors
       // are technically now wrong. Handled before the prior so a prior that
-      // arrives in the same update (e.g. both cached values on connect) is kept.
+      // arrives in the same update (e.g. both cached values on connect) is
+      // kept.
       gotInitialGuess = false;
     }
 
@@ -98,7 +100,7 @@ public:
     readyToOptimize &= gotInitialGuess;
 
     for (const auto &it : odomListener.Update()) {
-      if(it.timeUs < lastPriorTime) {
+      if (it.timeUs < lastPriorTime) {
         std::println("Odom measurement before prior/pose reset, ignoring");
         continue;
       }
@@ -123,13 +125,14 @@ public:
 
       if (readyToOptimize) {
         for (const auto &it : cam.Update()) {
-          if(it.timeUs < lastPriorTime) {
+          if (it.timeUs < lastPriorTime) {
             std::println("Cam measurement before prior/pose reset, ignoring");
             continue;
           }
 
           if (it.timeUs > lastOdomTimestamp) {
-            std::println("Camera observation is newer than last odometry, skipping and saving for later");
+            std::println("Camera observation is newer than last odometry, "
+                         "skipping and saving for later");
             tooNewCameraObservations.push_back(it);
             continue;
           }
@@ -139,11 +142,13 @@ public:
     }
 
     // check to see if we can process any in the backlog
-    for (auto it = tooNewCameraObservations.begin(); it != tooNewCameraObservations.end();) {
+    for (auto it = tooNewCameraObservations.begin();
+         it != tooNewCameraObservations.end();) {
       if (it->timeUs <= lastOdomTimestamp) {
         std::println("Processing a camera observation from the backlog");
         hadIssue |= !localizer->AddTagObservation(*it);
-        it = tooNewCameraObservations.erase(it); // erase() returns the next valid iterator
+        it = tooNewCameraObservations.erase(
+            it); // erase() returns the next valid iterator
       } else {
         ++it; // Skip if still too new
       }

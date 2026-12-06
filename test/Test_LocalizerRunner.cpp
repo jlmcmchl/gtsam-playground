@@ -57,14 +57,15 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
   auto intrinsics =
       inst.GetDoubleArrayTopic(root + "/present/input/cam_intrinsics")
           .Publish();
-  auto robotTcam =
-      inst.GetStructTopic<wpi::math::Transform3d>(root + "/present/input/robotTcam")
-          .Publish();
+  auto robotTcam = inst.GetStructTopic<wpi::math::Transform3d>(
+                           root + "/present/input/robotTcam")
+                       .Publish();
   auto prior =
       inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
           .Publish();
-  auto odom = inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
-                  .Publish({.keepDuplicates = true});
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
 
   intrinsics.Set(
       std::vector<double>{700, 700, 480, 360, 0, 0, 0, 0, 0, 0, 0, 0});
