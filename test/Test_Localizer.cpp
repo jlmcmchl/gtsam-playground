@@ -259,6 +259,52 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
             0.01);
 }
 
+// Each camera's mount is a chain of smoother variables (C keys). The current
+// key must stay in the lag window through a stretch without frames longer than
+// the lag, and a changed robotTcam must start over from the new value rather
+// than stay tied to the old one. Stationary robot, one camera, 10 Hz: frames
+// from the configured mount A until 2 s, none until 8 s (lag is 5 s), A
+// again until 9 s, then from mount B, 5 cm to the side, with robotTcam
+// updated to match. Mount variables pinned to A would leave the pose cm off.
+TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
+  const Pose3 mountA{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.5, 0, 0.5}};
+  const Pose3 mountB{mountA.rotation(), Point3{0.5, 0.05, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(1.0), Vector3::Constant(3.0);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.0087), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  const Pose3 truth{Rot3(), Point3{10, 4.0, 0}};
+  auto observe = [&](uint64_t t, const Pose3 &mount) {
+    PinholeCamera<Cal3_S2> camera(truth.compose(mount), K);
+    // Copy first: ranging over .value() of the temporary optional dangles
+    const auto worldPcorners = TagModel::WorldToCorners(10).value();
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners)
+      corners.push_back(camera.project(c));
+    return CameraVisionObservation{t,     10,         corners, Cal3_S2_(K),
+                                   mount, pixelNoise, "front"};
+  };
+
+  Localizer localizer;
+  localizer.Reset(truth, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  localizer.AddOdometry({100'000, Pose3(), odomNoise});
+  localizer.Optimize();
+  for (uint64_t t = 200'000; t <= 12'000'000; t += 100'000) {
+    localizer.AddOdometry({t, Pose3(), odomNoise});
+    if (t < 2'000'000 || t >= 8'000'000)
+      ASSERT_TRUE(localizer.AddTagObservation(
+          observe(t - 50'000, t < 9'000'000 ? mountA : mountB)));
+    localizer.Optimize();
+  }
+
+  const Pose3 est = localizer.GetLatestWorldToBody();
+  EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
+}
+
 // Odometry that reports a climb (1 cm and 0.5 deg of pitch per step, e.g. a
 // tilted gyro or bumps) with no vision. Without the planar prior z ends 1 m
 // off and roll/pitch 29/40 deg after 100 steps; the prior holds them to 4 cm

@@ -184,7 +184,7 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
 
       // NT timestamps are ns since WPILib 2027; the localizer keys on us
       ret.emplace_back(tarr.time / 1000, t.id, cornersForGtsam, *cameraK,
-                       *robotTcamera, measurementNoise);
+                       *robotTcamera, measurementNoise, config.subtableName);
     }
   }
 
