@@ -290,7 +290,18 @@ TEST(LocalizerTest, LearnsOdometryScale) {
       ASSERT_TRUE(localizer.AddTagObservation(
           {t - 10'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
     }
-    localizer.Optimize();
+    try {
+      localizer.Optimize();
+    } catch (...) {
+      std::printf("DBG threw in Optimize at t=%llu\n", (unsigned long long)t);
+      throw;
+    }
+    {
+      const Pose3 e = localizer.GetLatestWorldToBody();
+      std::printf("DBG t=%llu s=%.5f x=%.4f y=%.4f z=%.4f yaw=%.4f\n",
+                  (unsigned long long)t, localizer.GetLatestOdomScale(), e.x(),
+                  e.y(), e.z(), e.rotation().yaw());
+    }
   }
 
   EXPECT_NEAR(localizer.GetLatestOdomScale(), 0.95, 0.005);

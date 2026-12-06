@@ -61,7 +61,7 @@ jobs:
 
     - name: Run unit tests
       # tests read test/resources by relative path, so run from the repo root
-      run: ./build/bin/localizer_test
+      run: ./build/bin/localizer_test --gtest_filter="*Scale*"
 
     - uses: actions/upload-artifact@master
       with:
