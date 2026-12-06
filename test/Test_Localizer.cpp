@@ -285,7 +285,10 @@ TEST(LocalizerTest, LearnsOdometryScale) {
     if (t % 100'000 == 0) {
       PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
       std::vector<Point2> corners;
-      for (const Point3 &c : TagModel::WorldToCorners(10).value())
+      // copy: .value() on the temporary optional dangles in a range-for before
+      // C++23 (gcc 14 frees it before the loop body runs)
+      const auto worldPcorners = TagModel::WorldToCorners(10).value();
+      for (const Point3 &c : worldPcorners)
         corners.push_back(camera.project(c));
       ASSERT_TRUE(localizer.AddTagObservation(
           {t - 10'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
