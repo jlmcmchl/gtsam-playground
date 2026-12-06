@@ -302,3 +302,45 @@ TEST(LocalizerTest, LearnsOdometryScale) {
                 .norm(),
             0.005);
 }
+
+// The scale key joins ~50 states. Once the smoother starts marginalizing, an
+// update must still only re-eliminate the top of the Bayes tree, not the
+// whole 5 s window (that made #19's loop ~7x slower).
+TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
+  struct Probe : Localizer {
+    size_t Reeliminated() const {
+      return smootherISAM2.getISAM2Result().variablesReeliminated;
+    }
+  };
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.001), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+  // back and forth in front of tag 10
+  auto truth = [](uint64_t t) {
+    return Pose3(Rot3(), Point3{6 + std::sin(0.5 * t * 1e-6), 4, 0});
+  };
+  const auto worldPcorners = TagModel::WorldToCorners(10).value();
+
+  Probe localizer;
+  localizer.Reset(truth(0), noiseModel::Isotropic::Sigma(6, 0.1), 1);
+  for (uint64_t t = 20'000; t <= 8'000'000; t += 20'000) {
+    localizer.AddOdometry(
+        {t, truth(t - 20'000).between(truth(t)), odomNoise});
+    if (t % 100'000 == 0) {
+      PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
+      std::vector<Point2> corners;
+      for (const Point3 &c : worldPcorners)
+        corners.push_back(camera.project(c));
+      localizer.AddTagObservation({t - 10'000, 10, corners, Cal3_S2_(K),
+                                   bodyPcamera,
+                                   noiseModel::Isotropic::Sigma(2, 1.0)});
+    }
+    localizer.Optimize();
+    // past the 5 s lag the window holds ~255 variables
+    if (t > 6'000'000)
+      ASSERT_LT(localizer.Reeliminated(), 30u) << "at t = " << t;
+  }
+}

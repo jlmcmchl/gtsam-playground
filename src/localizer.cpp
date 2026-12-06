@@ -25,9 +25,11 @@
 #include "localizer.h"
 
 #include <cmath>
+#include <optional>
 
 #include "TagModel.h"
 #include "gtsam/nonlinear/Expression.h"
+#include "gtsam/nonlinear/BayesTreeMarginalizationHelper.h"
 
 using namespace gtsam;
 using symbol_shorthand::S;
@@ -54,6 +56,48 @@ static Pose3 ScaleTranslation(const Pose3 &delta, double s,
   return Pose3(delta.rotation(), s * delta.translation());
 }
 
+FixedLagSmoother::Result
+NewestLastSmoother::update(const NonlinearFactorGraph &newFactors,
+                           const Values &newTheta,
+                           const KeyTimestampMap &timestamps,
+                           const FactorIndices &factorsToRemove) {
+  // Same steps as IncrementalFixedLagSmoother::update, plus group 2. With
+  // nothing to marginalize, no groups: iSAM2 then orders new keys last itself.
+  // ponytail: a copy of gtsam's update (4.3); fixes to it upstream won't reach
+  // here. Drop this class if gtsam learns to order new keys last itself.
+  updateKeyTimestampMap(timestamps);
+  const KeyVector marginalizable =
+      findKeysBefore(getCurrentTimestamp() - smootherLag_);
+  std::optional<FastMap<Key, int>> groups;
+  if (!marginalizable.empty()) {
+    groups.emplace();
+    for (const auto &[time, key] : timestampKeyMap_)
+      (*groups)[key] = 1;
+    for (Key key : marginalizable)
+      (*groups)[key] = 0;
+    // CCOLAMD needs every group below the number of keys it orders (it
+    // overruns its arrays otherwise). Those always include the new factors'
+    // keys, so 3 of them make group 2 safe; an odometry step has 3.
+    const KeySet newKeys = newFactors.keys();
+    if (newKeys.size() >= 3)
+      for (Key key : newKeys)
+        if (auto it = groups->find(key); it != groups->end() && it->second)
+          it->second = 2;
+  }
+
+  const auto additional =
+      BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
+          isam_, marginalizable);
+  isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
+                             KeyList(additional.begin(), additional.end()));
+  if (!marginalizable.empty()) {
+    isam_.marginalizeLeaves(
+        FastList<Key>(marginalizable.begin(), marginalizable.end()));
+  }
+  eraseKeyTimestampMap(marginalizable);
+  return Result();
+}
+
 Localizer::Localizer() {
   ISAM2Params parameters;
   // parameters.relinearizeThreshold = 0.01;
@@ -67,7 +111,7 @@ Localizer::Localizer() {
   // precision issues
   double lag = 5 * 1e6;
   // double lag = 2;
-  smootherISAM2 = IncrementalFixedLagSmoother(lag, parameters);
+  smootherISAM2 = NewestLastSmoother(lag, parameters);
 
   // // And make sure to call optimize first to get values
   // TODO i killed maybe needed, idk
@@ -81,7 +125,7 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
-  smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
+  smootherISAM2 = NewestLastSmoother(smootherISAM2.smootherLag(),
                                               smootherISAM2.params());
 
   graph.resize(0);
@@ -142,6 +186,11 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   graph.addExpressionFactor(
       between(scaledDelta, between(Pose3_(currStateIdx), Pose3_(newStateIdx))),
       Pose3(), odometryNoise);
+  // Stamp the scale key with its newest state so the smoother marginalizes it
+  // with that state. Stamped at first use, it left the window while ~50 of
+  // its states were still in it, merging them into one dense clique; every
+  // update then re-eliminated the whole tree (~7x loop time).
+  newTimestamps[currScaleKey] = timeUs;
 
   // And get initial guess just by composing previous pose
   wTb_latest =
@@ -162,15 +211,17 @@ void Localizer::AddOdometry(OdometryObservation odom) {
 
 bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   const auto &isamTimestamps = smootherISAM2.timestamps();
+  // scale keys (s) sort before states (x); the oldest state is the first x
+  const auto oldestState = isamTimestamps.lower_bound(X(0));
 
-  if (isamTimestamps.empty()) {
+  if (oldestState == isamTimestamps.end()) {
     // in practice, are timestamps that hit this point reusable in the future?
     // std::cerr << "No isam history yet - skipping" << std::endl;
     std::println("No isam history yet - skipping");
     return false;
   }
 
-  if (obs.timeUs < isamTimestamps.begin()->second) {
+  if (obs.timeUs < oldestState->second) {
     std::cerr << "Timestamp is before even isam history - skipping"
               << std::endl;
     return false;
@@ -292,10 +343,10 @@ void Localizer::Optimize() {
 
   // Drop odometry deltas for states the smoother has marginalized out
   const auto &isamTimestamps = smootherISAM2.timestamps();
-  if (!isamTimestamps.empty())
-    odomDeltaInto.erase(
-        odomDeltaInto.begin(),
-        odomDeltaInto.lower_bound(isamTimestamps.begin()->first));
+  const auto oldestState = isamTimestamps.lower_bound(X(0));
+  if (oldestState != isamTimestamps.end())
+    odomDeltaInto.erase(odomDeltaInto.begin(),
+                        odomDeltaInto.lower_bound(oldestState->first));
 
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors

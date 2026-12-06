@@ -42,6 +42,21 @@
 #include "gtsam/slam/expressions.h"
 #include "gtsam_utils.h"
 
+// IncrementalFixedLagSmoother that orders this update's keys last, as plain
+// iSAM2 does. The stock one, whenever it marginalizes (every update at 50 Hz),
+// passes only "marginalized keys first" constraints, which drops iSAM2's own
+// "new keys last". With the odometry scale key joining ~50 states, the Bayes
+// tree root then stayed seconds in the past and every update re-eliminated
+// the whole path down to the newest state.
+class NewestLastSmoother : public gtsam::IncrementalFixedLagSmoother {
+public:
+  using IncrementalFixedLagSmoother::IncrementalFixedLagSmoother;
+  Result update(const gtsam::NonlinearFactorGraph &newFactors,
+                const gtsam::Values &newTheta,
+                const KeyTimestampMap &timestamps,
+                const gtsam::FactorIndices &factorsToRemove) override;
+};
+
 class Localizer {
   using Key = gtsam::Key;
   using SmartFactor = gtsam::SmartProjectionPoseFactor<gtsam::Cal3_S2>;
@@ -102,7 +117,7 @@ protected:
 
   // ISAM-backed fixed-lag smoother. Will marginalize out states older then a
   // given lag.
-  gtsam::IncrementalFixedLagSmoother smootherISAM2;
+  NewestLastSmoother smootherISAM2;
 
   // Current "tip" world->body estimate
   gtsam::Pose3 wTb_latest;
