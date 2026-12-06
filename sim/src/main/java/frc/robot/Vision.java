@@ -114,10 +114,20 @@ public class Vision {
             cams.add(cam);
             var prop = new SimCameraProperties();
             prop.setCalibration(kResWidth, kResHeight, kIntrinsics, kDistortion);
-            prop.setCalibError(0.35, 0.10);
-            prop.setFPS(15);
-            prop.setAvgLatencyMs(50);
-            prop.setLatencyStdDevMs(15);
+            if (k3538) {
+                // 3538's sim props; FPS from SIM_FPS. The 20 ms robot loop caps it at 50, and
+                // photonlib blocks the next frame until this one's latency has passed, so 35 ms
+                // latency caps it at ~28.6. SIM_LATENCY_MS (default 35) lowers that cap.
+                prop.setCalibError(0.25, 0.08);
+                prop.setFPS(Double.parseDouble(System.getenv().getOrDefault("SIM_FPS", "50")));
+                prop.setAvgLatencyMs(Double.parseDouble(System.getenv().getOrDefault("SIM_LATENCY_MS", "35")));
+                prop.setLatencyStdDevMs(5);
+            } else {
+                prop.setCalibError(0.35, 0.10);
+                prop.setFPS(15);
+                prop.setAvgLatencyMs(50);
+                prop.setLatencyStdDevMs(15);
+            }
             var sim = new PhotonCameraSim(cam.camera, prop);
             sim.enableRawStream(false);
             sim.enableProcessedStream(false);

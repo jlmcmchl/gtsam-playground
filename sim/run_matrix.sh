@@ -22,7 +22,11 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd)  # runs log to $OUT from the sim dir
 ./gradlew build extractReleaseNative -x test -q --console=plain || exit 1
 export SIM_SPEED=${SIM_SPEED:-1}
 # Limited vision runs one camera, and the node waits for every configured camera
-if [ -z "${NODE_CONFIG:-}" ]; then NODE_CONFIG=gtsam_sim.json; [ "${SIM_VISION:-}" = limited ] && NODE_CONFIG=gtsam_sim_1cam.json; fi
+if [ -z "${NODE_CONFIG:-}" ]; then
+  NODE_CONFIG=gtsam_sim.json
+  [ "${SIM_VISION:-}" = limited ] && NODE_CONFIG=gtsam_sim_1cam.json
+  [ "${SIM_CAMERAS:-}" = 3538 ] && NODE_CONFIG=gtsam_sim_3538.json
+fi
 export NODE_CONFIG
 export NODE=${NODE:-$PWD/../build/bin/gtsam-node} JAR=$PWD/build/libs/sim.jar LIB=$PWD/build/jni/release OUT
 
