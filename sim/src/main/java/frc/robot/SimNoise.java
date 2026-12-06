@@ -1,8 +1,11 @@
 package frc.robot;
 
 import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.util.Units;
 import java.util.Arrays;
@@ -13,7 +16,8 @@ import java.util.stream.Collectors;
 /**
  * Odometry error sources for the sim. Each one corrupts what the sensors report (or, for carpet,
  * how the robot really moves) and can be enabled independently via the SIM_NOISE env var, a comma
- * separated list of: gyro, wheel, wear, azimuth, carpet+, carpet-, quant, all, cam, outlier, none (default none).
+ * separated list of: gyro, wheel, wear, azimuth, carpet+, carpet-, quant, all, cam, outlier, slip,
+ * collision, none (default none).
  *
  * <p>wear: every wheel's effective radius is SIM_WEAR_PCT (default 5) percent smaller than configured,
  * so odometry over-reports all travel by 1 / (1 - pct/100).
@@ -26,6 +30,19 @@ import java.util.stream.Collectors;
  * tag, so the frame looks plausible), and with probability kOutlierCornerProb one corner is moved
  * kOutlierCornerMinPx..kOutlierCornerMaxPx in a random direction (glare or an occluding edge pulling
  * the quad fit). The WPILib estimator still sees the clean frames.
+ *
+ * <p>slip (not part of all): traction-limited tread. Whenever the wheels' field-frame acceleration
+ * exceeds kSlipAccel, the excess slips: the encoders over-report travel by kSlipSeconds x excess
+ * acceleration x dt per step, in the direction of the acceleration (spinning ahead when launching,
+ * skidding when braking or turning hard). kSlipAccel stands in for the traction limit; real carpet
+ * grips to ~10 m/s^2, but the scripted scenarios peak around 2 m/s^2.
+ *
+ * <p>collision (not part of all): while the wheels are moving, events start at random (mean one per
+ * kCollisionMeanPeriodS). Half are pushes: over kPushDurationS the true robot is shoved
+ * kPushMinM..kPushMaxM in a random direction and yawed up to kPushMaxYawDeg (the gyro sees the yaw,
+ * the encoders see nothing). Half are pins: for kPinMinS..kPinMaxS the robot is held in place
+ * (against a wall or another robot) while the wheels keep spinning at the commanded speed, so
+ * odometry reports travel that never happened. Separate random stream.
  *
  * <p>Per-run constants are drawn once from SIM_SEED (default 1) so runs are repeatable.
  */
@@ -55,6 +72,20 @@ public final class SimNoise {
     public static final double kOutlierCornerProb = 0.05;
     public static final double kOutlierCornerMinPx = 20, kOutlierCornerMaxPx = 60;
     public final boolean outlier;
+    public static final double kSlipAccel = 1.5; // m/s^2, traction limit stand-in
+    public static final double kSlipSeconds = 0.15; // over-report per unit excess acceleration
+    public final boolean slip;
+    public static final double kCollisionMeanPeriodS = 8;
+    public static final double kPushDurationS = 0.3, kPushMinM = 0.1, kPushMaxM = 0.3, kPushMaxYawDeg = 10;
+    public static final double kPinMinS = 0.2, kPinMaxS = 0.5;
+    public final boolean collision;
+    private final Random collisionRand;
+    public int pushes, pins;
+    private double eventLeftS; // > 0 while a push or pin is underway
+    private boolean eventIsPin;
+    private Translation2d pushStep = Translation2d.ZERO; // per-second push velocity
+    private double pushYawRate; // rad/s
+    private Translation2d lastWheelVel = Translation2d.ZERO;
     private final Random outlierRand;
     public int outlierWrongIds, outlierCorners;
     /** +1: nap runs toward +x (blue to red), -1: toward -x, 0: off. */
@@ -76,6 +107,9 @@ public final class SimNoise {
         cam = on.contains("cam");
         outlier = on.contains("outlier");
         outlierRand = new Random(seed + 2_000_003);
+        slip = on.contains("slip");
+        collision = on.contains("collision");
+        collisionRand = new Random(seed + 3_000_017);
         // Separate stream so adding this source leaves every other source's values unchanged
         var camRand = new Random(seed + 1_000_003);
         for (int i = 0; i < camError.length; i++) {
@@ -120,6 +154,44 @@ public final class SimNoise {
     }
 
     /**
+     * slip and collision: where the robot really ends up this step. {@code before} is the true pose
+     * at the start of the step, {@code after} where the drive sim moved it (wheels gripping), and
+     * {@code wheelVel} the wheels' field-frame velocity.
+     */
+    public Pose2d contact(Pose2d before, Pose2d after, Translation2d wheelVel, double dt) {
+        var accel = wheelVel.minus(lastWheelVel).div(dt);
+        lastWheelVel = wheelVel;
+        var pose = after;
+        double a = accel.getNorm();
+        if (slip && a > kSlipAccel) {
+            // The robot moves less than the wheels report, along the acceleration
+            pose = new Pose2d(pose.getTranslation().minus(accel.times(kSlipSeconds * (a - kSlipAccel) / a * dt)),
+                    pose.getRotation());
+        }
+        if (!collision) return pose;
+        if (eventLeftS <= 0 && wheelVel.getNorm() > 0.1
+                && collisionRand.nextDouble() < dt / kCollisionMeanPeriodS) {
+            eventIsPin = collisionRand.nextBoolean();
+            if (eventIsPin) {
+                eventLeftS = kPinMinS + collisionRand.nextDouble() * (kPinMaxS - kPinMinS);
+                pins++;
+            } else {
+                double dir = collisionRand.nextDouble() * 2 * Math.PI;
+                double dist = kPushMinM + collisionRand.nextDouble() * (kPushMaxM - kPushMinM);
+                pushStep = new Translation2d(dist / kPushDurationS, Rotation2d.fromRadians(dir));
+                pushYawRate = Units.degreesToRadians((2 * collisionRand.nextDouble() - 1) * kPushMaxYawDeg) / kPushDurationS;
+                eventLeftS = kPushDurationS;
+                pushes++;
+            }
+        }
+        if (eventLeftS <= 0) return pose;
+        eventLeftS -= dt;
+        if (eventIsPin) return before;
+        return new Pose2d(pose.getTranslation().plus(pushStep.times(dt)),
+                pose.getRotation().plus(Rotation2d.fromRadians(pushYawRate * dt)));
+    }
+
+    /**
      * outlier: corrupts {@code corners} ([x0 y0 .. x3 y3], pixels) in place and returns the ID to
      * report, which may name a different tag in {@code layout}.
      */
@@ -147,7 +219,7 @@ public final class SimNoise {
     @Override
     public String toString() {
         return String.format(
-                "gyro=%b(scale=%.4f drift=%.3fdeg/min) wheel=%b%s azimuth=%b%s carpet=%d(%.2f) quant=%b wear=%.1f%% cam=%s outlier=%b",
+                "gyro=%b(scale=%.4f drift=%.3fdeg/min) wheel=%b%s azimuth=%b%s carpet=%d(%.2f) quant=%b wear=%.1f%% cam=%s outlier=%b slip=%b collision=%b",
                 gyro,
                 gyroScale,
                 Units.radiansToDegrees(gyroDriftRadPerS) * 60,
@@ -160,6 +232,8 @@ public final class SimNoise {
                 quant,
                 wearFraction * 100,
                 cam ? Arrays.toString(camError) : "false",
-                outlier);
+                outlier,
+                slip,
+                collision);
     }
 }

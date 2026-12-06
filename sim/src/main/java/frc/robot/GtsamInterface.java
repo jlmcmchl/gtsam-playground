@@ -7,6 +7,7 @@ import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Twist2d;
 import org.wpilib.math.geometry.Twist3d;
 import org.wpilib.networktables.DoubleArrayPublisher;
+import org.wpilib.networktables.DoublePublisher;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.NetworkTablesJNI;
 import org.wpilib.networktables.PubSubOption;
@@ -30,6 +31,9 @@ public class GtsamInterface {
     private final NetworkTableInstance nt = NetworkTableInstance.getDefault();
     private final StructPublisher<Twist3d> odomPub =
             nt.getStructTopic(kRoot + "/input/odom_twist", Twist3d.struct)
+                    .publish(PubSubOption.SEND_ALL, PubSubOption.KEEP_DUPLICATES);
+    private final DoublePublisher slipPub =
+            nt.getDoubleTopic(kRoot + "/input/odom_slip_scale")
                     .publish(PubSubOption.SEND_ALL, PubSubOption.KEEP_DUPLICATES);
     private final StructPublisher<Pose3d> priorPub =
             nt.getStructTopic(kRoot + "/input/pose_initial_guess", Pose3d.struct)
@@ -109,8 +113,12 @@ public class GtsamInterface {
         deadReckoned = pose;
     }
 
-    /** Odometry motion since the previous call, sampled at {@code timeNs}. */
-    public void sendOdom(Twist2d twist, long timeNs) {
+    /**
+     * Odometry motion since the previous call, sampled at {@code timeNs}, and the slip detector's
+     * translation noise multiplier for it (sent first, so the node has it when the twist arrives).
+     */
+    public void sendOdom(Twist2d twist, double slipScale, long timeNs) {
+        slipPub.set(slipScale, timeNs);
         odomPub.set(new Twist3d(twist.dx, twist.dy, 0, 0, 0, twist.dtheta), timeNs);
         deadReckoned = deadReckoned.plus(twist.exp());
         deadReckonPub.set(deadReckoned, timeNs);
