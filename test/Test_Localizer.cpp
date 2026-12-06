@@ -277,8 +277,10 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
   const Pose3 truth{Rot3(), Point3{10, 4.0, 0}};
   auto observe = [&](uint64_t t, const Pose3 &mount) {
     PinholeCamera<Cal3_S2> camera(truth.compose(mount), K);
+    // Copy first: ranging over .value() of the temporary optional dangles
+    const auto worldPcorners = TagModel::WorldToCorners(10).value();
     std::vector<Point2> corners;
-    for (const Point3 &c : TagModel::WorldToCorners(10).value())
+    for (const Point3 &c : worldPcorners)
       corners.push_back(camera.project(c));
     return CameraVisionObservation{t,     10,         corners, Cal3_S2_(K),
                                    mount, pixelNoise, "front"};
