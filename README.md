@@ -103,6 +103,7 @@ Publishers
 | {root}/output/optimized_pose | struct:Pose3d   | The optimized pose/its timestamp                                               |
 | {root}/output/optimized_traj | struct:Pose3d[] | List of (some subset of) optimized past poses over time                        |
 | {root}/output/pose_stddev    | double[]        | Standard deviation of most recent optimized pose. Order is [rx ry rz tx ty tz] |
+| {root}/output/odom_scale     | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
 
 # Notes
 
