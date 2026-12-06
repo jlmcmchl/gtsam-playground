@@ -47,6 +47,18 @@ const auto kCameraCommonShift = noiseModel::Isotropic::Sigma(3, 0.002);
 // (1e-4 rad / 0.1 mm: a constant, kept nonzero for conditioning)
 constexpr uint64_t kMountStepUs = 1'000'000;
 const auto kMountStep = noiseModel::Isotropic::Sigma(6, 1e-4);
+// States older than this are marginalized...
+constexpr double kLagUs = 5e6;
+// ...but only once the oldest is this much older, all of them at once.
+// Marginalizing one state per update, a mount key tying ~50 states together
+// left the oldest one off the Bayes tree's leaves on a third of updates, and
+// each of those re-eliminated ~100 variables (#23: median loop 1.8 ms, p90
+// 7.6 ms vs 0.7 / 1.1 on base). Batched, that happens twice a second.
+// ponytail: done by toggling the lag from Optimize(), not a smoother subclass;
+// #19's NewestLastSmoother ordering added nothing on top of batching (sim
+// p90 0.93 vs 0.95 ms). Ceiling: one ~4-5 ms update every 0.5 s; a shorter
+// period trades that spike for more frequent ones.
+constexpr double kMarginalizeEveryUs = 0.5e6;
 
 Localizer::Localizer() {
   ISAM2Params parameters;
@@ -59,9 +71,7 @@ Localizer::Localizer() {
 
   // TODO: make sure that timestamps in units of uS doesn't cause numerical
   // precision issues
-  double lag = 5 * 1e6;
-  // double lag = 2;
-  smootherISAM2 = IncrementalFixedLagSmoother(lag, parameters);
+  smootherISAM2 = IncrementalFixedLagSmoother(kLagUs, parameters);
 
   // // And make sure to call optimize first to get values
   // TODO i killed maybe needed, idk
@@ -291,6 +301,10 @@ void Localizer::Optimize() {
   // the lag window and old ones marginalize with the poses they observed.
   const uint64_t nowUs = Symbol(currStateIdx).index();
   for (auto &[name, mount] : cameraMounts) {
+    // Stamped with its newest pose, not its first: stamped at the start of its
+    // second it was marginalized before ~50 poses that used it, which merged
+    // them into one dense clique.
+    newTimestamps[mount.key] = nowUs;
     if (nowUs < mount.sinceUs + kMountStepUs)
       continue;
     const Key next = Symbol('C', nextCameraKey++);
@@ -304,6 +318,15 @@ void Localizer::Optimize() {
     mount = {next, mount.configured, nowUs};
   }
 
+  // Lag of kLagUs + kMarginalizeEveryUs marginalizes nothing; drop it to
+  // kLagUs for one update once the oldest state is that old.
+  const auto &isamStates = smootherISAM2.timestamps();
+  const auto oldestState = isamStates.lower_bound(X(0));
+  smootherISAM2.smootherLag() =
+      oldestState != isamStates.end() &&
+              oldestState->second < nowUs - kLagUs - kMarginalizeEveryUs
+          ? kLagUs
+          : kLagUs + kMarginalizeEveryUs;
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
 
   // reset the graph; isam wants to be fed factors to be -added-
