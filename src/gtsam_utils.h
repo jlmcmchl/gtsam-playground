@@ -27,6 +27,7 @@
 #include <gtsam/linear/NoiseModel.h>
 #include <gtsam/slam/expressions.h>
 
+#include <string>
 #include <vector>
 
 #include <wpi/math/geometry/Pose3d.hpp>
@@ -49,6 +50,8 @@ struct CameraVisionObservation {
   gtsam::Pose3 robotTcamera;
   // Pixel noise in camera
   gtsam::SharedNoiseModel cameraNoise;
+  // Which camera took this; frames from one camera share one estimated mount
+  std::string camera = "";
 };
 
 struct OdometryObservation {
@@ -72,6 +75,6 @@ gtsam::Pose3 Transform3dToGtsamPose3(wpi::math::Transform3d pose);
 wpi::math::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose);
 
 gtsam::Point2_ PredictLandmarkImageLocation(gtsam::Pose3_ worldTbody_fac,
-                                            gtsam::Pose3 bodyPcamera,
+                                            gtsam::Pose3_ bodyPcamera,
                                             gtsam::Cal3_S2_ cameraCal,
                                             gtsam::Point3 worldPcorner);
