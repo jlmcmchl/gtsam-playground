@@ -40,8 +40,8 @@ Localizer::Localizer() {
   // parameters.isam2.enableDetailedResults = true;
   parameters.isam2.findUnusedFactorSlots = true;
   // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
-  // from ~1 ms to ~10 ms: tag factors hit past poses, so it pulls old keys
-  // into the root. Keep the old ordering.
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
   parameters.newestKeysLast = false;
   parameters.isam2.print();
 
