@@ -191,6 +191,94 @@ TEST(OdomNoiseTest, SlipScaleInflatesTranslationOnly) {
   EXPECT_TRUE(gtsam::assert_equal(expected, sigmas(obs[0])));
 }
 
+struct SlipPublishers {
+  explicit SlipPublishers(const std::string &root)
+      : odom(wpi::nt::NetworkTableInstance::GetDefault()
+                 .GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+                 .Publish({.sendAll = true, .keepDuplicates = true})),
+        slip(wpi::nt::NetworkTableInstance::GetDefault()
+                 .GetDoubleTopic(root + "/input/odom_slip_scale")
+                 .Publish({.sendAll = true, .keepDuplicates = true})) {}
+  wpi::nt::StructPublisher<wpi::math::Twist3d> odom;
+  wpi::nt::DoublePublisher slip;
+};
+
+static gtsam::Vector6 SigmasOf(const OdometryObservation &o) {
+  return std::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(o.odometryNoise)
+      ->sigmas();
+}
+
+// The robot is the source of the scale, and a NaN or inf from it (a detector
+// dividing by zero) must not reach the noise model: inf makes the optimizer
+// throw, which resets the smoother. Huge finite values are capped.
+TEST(OdomNoiseTest, SlipScaleRejectsNonFiniteAndCapsHuge) {
+  auto c = WithCoeffs();
+  c.rootTableName = "/odom_slip_bad_test";
+  OdomListener listener{c};
+  SlipPublishers pub{c.rootTableName};
+  const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
+  const double sent[] = {std::nan(""), INFINITY, -INFINITY, -5, 1e300, 1e6};
+  for (int i = 0; i < 6; i++) {
+    pub.slip.Set(sent[i], 1000 * (i + 1));
+    pub.odom.Set(moving, 1000 * (i + 1));
+  }
+
+  auto obs = listener.Update();
+  ASSERT_EQ(obs.size(), 6u);
+  const gtsam::Vector6 base = OdomSigmas(c, moving);
+  for (int i = 0; i < 4; i++) {
+    EXPECT_TRUE(gtsam::assert_equal(base, SigmasOf(obs[i]))) << "scale " << i;
+  }
+  gtsam::Vector6 capped = base;
+  capped.tail<3>() *= kMaxOdomSlipScale;
+  EXPECT_TRUE(gtsam::assert_equal(capped, SigmasOf(obs[4])));
+  EXPECT_TRUE(gtsam::assert_equal(capped, SigmasOf(obs[5])));
+}
+
+// A scale that arrives after its twist was already used can't apply any more;
+// it is dropped and counted rather than silently kept around.
+TEST(OdomNoiseTest, LateSlipScaleIsCountedUnmatched) {
+  auto c = WithCoeffs();
+  c.rootTableName = "/odom_slip_late_test";
+  OdomListener listener{c};
+  SlipPublishers pub{c.rootTableName};
+  const auto moving = Twist(0.08, 0, 0, 0, 0, 0.05);
+  pub.odom.Set(moving, 1000);
+  ASSERT_EQ(listener.Update().size(), 1u);
+  pub.slip.Set(50, 1000);
+  EXPECT_TRUE(listener.Update().empty());
+  pub.slip.Set(10, 2000);
+  pub.odom.Set(moving, 2000);
+
+  auto obs = listener.Update();
+  ASSERT_EQ(obs.size(), 1u);
+  gtsam::Vector6 expected = OdomSigmas(c, moving);
+  expected.tail<3>() *= 10;
+  EXPECT_TRUE(gtsam::assert_equal(expected, SigmasOf(obs[0])));
+  EXPECT_EQ(listener.UnmatchedSlipScales(), 1u);
+  EXPECT_EQ(listener.PendingSlipScales(), 0u);
+}
+
+// Scales without twists (twist topic dead, or only sent while enabled) must
+// not pile up.
+TEST(OdomNoiseTest, SlipScalesWithoutTwistsArePruned) {
+  auto c = WithCoeffs();
+  c.rootTableName = "/odom_slip_prune_test";
+  OdomListener listener{c};
+  SlipPublishers pub{c.rootTableName};
+  constexpr int64_t kStepNs = 20'000'000;
+  for (int64_t i = 1; i <= 1000; i++) {
+    pub.slip.Set(2, i * kStepNs);
+    if (i % 10 == 0) {
+      listener.Update();
+    }
+  }
+  // Only the last kSlipScaleMaxAgeNs of scales are kept
+  EXPECT_LE(listener.PendingSlipScales(),
+            static_cast<size_t>(kSlipScaleMaxAgeNs / kStepNs + 1));
+  EXPECT_GE(listener.UnmatchedSlipScales(), 900u);
+}
+
 // Writes a config with `extra` spliced into a known-good one
 static std::string ConfigWith(const std::string &name,
                               const std::string &extra) {
