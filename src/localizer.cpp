@@ -219,12 +219,16 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   wTb_latest = wTr;
 
+  // Wheel wear doesn't change at a pose reset: keep the learned scale, with
+  // the fresh prior's sigma. A scale outside the prior's 3 sigma likely comes
+  // from a diverged solve (the runner resets after one), so start over at 1.
+  if (!(std::abs(scale_latest - 1.0) <= 3 * kScalePriorSigma))
+    scale_latest = 1.0;
   currScaleKey = S(timeUs);
   currScaleTimeUs = timeUs;
-  scale_latest = 1.0;
-  graph.addPrior(currScaleKey, 1.0,
+  graph.addPrior(currScaleKey, scale_latest,
                  noiseModel::Isotropic::Sigma(1, kScalePriorSigma));
-  currentEstimate.insert(currScaleKey, 1.0);
+  currentEstimate.insert(currScaleKey, scale_latest);
   newTimestamps[currScaleKey] = timeUs;
 }
 
@@ -450,7 +454,8 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   ret.reserve(1000);
 
   for (const Values::ConstKeyValuePair &estPair : result) {
-    if (estPair.key < start)
+    // states only: the window also holds the scale keys (doubles)
+    if (Symbol(estPair.key).chr() != 'x' || estPair.key < start)
       continue;
 
     Pose3 est = estPair.value.cast<Pose3>();

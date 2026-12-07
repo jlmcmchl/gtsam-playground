@@ -121,7 +121,8 @@ protected:
   uint64_t latestOdomTime;
 
   // Odometry translation scale (wheel wear, tread). One key per
-  // kScaleKeyPeriodUs, chained by a random walk; S(time of first use).
+  // kScaleKeyPeriodUs, chained by a random walk; S(time of first use). Kept
+  // across Reset.
   Key currScaleKey;
   uint64_t currScaleTimeUs;
   double scale_latest = 1.0;

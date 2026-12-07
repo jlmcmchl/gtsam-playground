@@ -301,6 +301,33 @@ TEST(LocalizerTest, LearnsOdometryScale) {
              truth(3'000'000).translation())
                 .norm(),
             0.005);
+
+  // Wheel wear survives a pose reset: re-anchor on truth, then drive 0.5 s
+  // blind. With the scale back at 1 the pose would run ~2.6 cm ahead.
+  localizer.Reset(truth(3'000'000), noiseModel::Diagonal::Sigmas(priorSigma),
+                  3'000'001);
+  for (uint64_t t = 3'020'000; t <= 3'500'000; t += 20'000) {
+    localizer.AddOdometry({t, reportedStep, odomNoise});
+    localizer.Optimize();
+  }
+  EXPECT_NEAR(localizer.GetLatestOdomScale(), 0.95, 0.005);
+  EXPECT_LT((localizer.GetLatestWorldToBody().translation() -
+             truth(3'500'000).translation())
+                .norm(),
+            0.005);
+}
+
+// A reset after a diverged solve must not carry a nonsense scale over.
+TEST(LocalizerTest, ResetDropsImplausibleScale) {
+  struct Probe : Localizer {
+    void SetScale(double s) { scale_latest = s; }
+  };
+  Probe localizer;
+  for (double bad : {0.2, 5.0, std::nan("")}) {
+    localizer.SetScale(bad);
+    localizer.Reset(Pose3(), noiseModel::Isotropic::Sigma(6, 0.1), 1);
+    EXPECT_EQ(localizer.GetLatestOdomScale(), 1.0) << bad;
+  }
 }
 
 // The scale key joins ~50 states. Once the smoother starts marginalizing, an
