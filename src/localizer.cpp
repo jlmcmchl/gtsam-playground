@@ -31,6 +31,10 @@ using namespace gtsam;
 using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
+// States older than this (timestamps are us) are marginalized out; frames
+// older than the window are dropped.
+// ponytail: fixed; make it config if a robot needs a longer vision delay.
+constexpr double kSmootherLagUs = 5e6;
 
 // Prior on each camera's mount around the configured robotTcam: 1 deg
 // roll/pitch/yaw, 1 cm per axis (Pose3 tangent is rotation first), the size
@@ -47,9 +51,8 @@ const auto kCameraCommonShift = noiseModel::Isotropic::Sigma(3, 0.002);
 // (1e-4 rad / 0.1 mm: a constant, kept nonzero for conditioning)
 constexpr uint64_t kMountStepUs = 1'000'000;
 const auto kMountStep = noiseModel::Isotropic::Sigma(6, 1e-4);
-// States older than this are marginalized...
-constexpr double kLagUs = 5e6;
-// ...but only once the oldest is this much older, all of them at once.
+// States older than kSmootherLagUs are marginalized, but only once the
+// oldest is this much older, and then all of them at once.
 // Marginalizing one state per update, a mount key tying ~50 states together
 // left the oldest one off the Bayes tree's leaves on a third of updates, and
 // each of those re-eliminated ~100 variables (#23: median loop 1.8 ms, p90
@@ -61,21 +64,15 @@ constexpr double kLagUs = 5e6;
 constexpr double kMarginalizeEveryUs = 0.5e6;
 
 Localizer::Localizer() {
-  ISAM2Params parameters;
-  // parameters.relinearizeThreshold = 0.01;
-  // parameters.relinearizeSkip = 1;
-  // parameters.cacheLinearizedFactors = false;
-  // parameters.enableDetailedResults = true;
-  parameters.findUnusedFactorSlots = true;
-  parameters.print();
+  IncrementalFixedLagSmootherParams parameters;
+  parameters.isam2.findUnusedFactorSlots = true;
+  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
+  parameters.newestKeysLast = false;
+  parameters.isam2.print();
 
-  // TODO: make sure that timestamps in units of uS doesn't cause numerical
-  // precision issues
-  smootherISAM2 = IncrementalFixedLagSmoother(kLagUs, parameters);
-
-  // // And make sure to call optimize first to get values
-  // TODO i killed maybe needed, idk
-  // Optimize();
+  smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
 }
 
 void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
@@ -85,8 +82,10 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
+  // smootherParams(), not params(): params() is only the iSAM2 part and would
+  // silently restore newestKeysLast = true.
   smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.params());
+                                              smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();
@@ -277,26 +276,6 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 }
 
 void Localizer::Optimize() {
-  // fmt::println("Adding {} factors!", graph.size());
-  // graph.print("New factors: ");
-  // currentEstimate.print("New estimates: ");
-
-  // {
-  //   // Cull old vision measurements. Our times are ordered by key, which
-  //   // just so happens to be X(timestamp, us)
-  //   auto MAX_AGE = 30 * 1'000'000;
-  //   auto min_time = currStateIdx - MAX_AGE;
-  //   auto min_time_it = keyToTimestamp.lower_bound(min_time);
-
-  //   // Prepare to remove all our culled factors
-  //   for (auto it = keyToTimestamp.begin(); *it < *min_time_it; it++) {
-  //     factorsToRemove.push_back(it->first);
-  //     fmt::println("removing {}, {}", it->first, it->second);
-  //   }
-  //   // And cull them from our map
-  //   keyToTimestamp.erase(keyToTimestamp.begin(), min_time_it);
-  // }
-
   // Extend each camera's mount chain, so the current key never falls out of
   // the lag window and old ones marginalize with the poses they observed.
   const uint64_t nowUs = Symbol(currStateIdx).index();
@@ -318,15 +297,15 @@ void Localizer::Optimize() {
     mount = {next, mount.configured, nowUs};
   }
 
-  // Lag of kLagUs + kMarginalizeEveryUs marginalizes nothing; drop it to
-  // kLagUs for one update once the oldest state is that old.
+  // Lag of kSmootherLagUs + kMarginalizeEveryUs marginalizes nothing; drop it to
+  // kSmootherLagUs for one update once the oldest state is that old.
   const auto &isamStates = smootherISAM2.timestamps();
   const auto oldestState = isamStates.lower_bound(X(0));
   smootherISAM2.smootherLag() =
       oldestState != isamStates.end() &&
-              oldestState->second < nowUs - kLagUs - kMarginalizeEveryUs
-          ? kLagUs
-          : kLagUs + kMarginalizeEveryUs;
+              oldestState->second < nowUs - kSmootherLagUs - kMarginalizeEveryUs
+          ? kSmootherLagUs
+          : kSmootherLagUs + kMarginalizeEveryUs;
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
 
   // reset the graph; isam wants to be fed factors to be -added-
@@ -360,32 +339,22 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   // Plot all history, so grab the whole estimate
   Values result = smootherISAM2.calculateEstimate();
 
-  // 5 seconds of history
-  auto start = currStateIdx - (5 * 1e6);
+  auto start = currStateIdx - kSmootherLagUs;
 
   std::vector<wpi::math::Pose3d> ret;
   ret.reserve(1000);
-  // int i = -1;
 
   for (const Values::ConstKeyValuePair &estPair : result) {
     if (estPair.key < start)
       continue;
 
-    // i++;
-    // if (i % 4 != 0) // we currently have 250 states, lets reduce it to ~62
-    //   continue;
     Pose3 est = estPair.value.cast<Pose3>();
-
-    // auto rot = est.rotation().toQuaternion();
-    // vector<double> poseEst{est.x(), est.y(), est.z(), rot.w(),
-    //                             rot.x(), rot.y(), rot.z()};
 
     ret.emplace_back(wpi::math::Translation3d{wpi::units::meter_t{est.x()},
                                               wpi::units::meter_t{est.y()},
                                               wpi::units::meter_t{est.z()}},
                      wpi::math::Rotation3d{est.rotation().matrix()});
   }
-  // fmt::println("i={}", i);
 
   return ret;
 }
