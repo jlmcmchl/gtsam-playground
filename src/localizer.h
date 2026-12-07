@@ -50,7 +50,8 @@ class Localizer {
   using LandmarkMap = std::map<Key, SmartFactor::shared_ptr>;
 
 public:
-  Localizer();
+  // planarPrior: hold z/roll/pitch of every robot state near 0 (flat field)
+  explicit Localizer(bool planarPrior = true);
 
   /**
    * Add a prior factor on the world->robot pose
@@ -110,6 +111,8 @@ protected:
   std::map<std::string, CameraMount> cameraMounts{};
   uint64_t nextCameraKey = 0;
 
+  // Planar prior on a robot state, if enabled
+  void AddPlanarPrior(Key state, const gtsam::Pose3 &guess);
   // The oldest robot state in the smoother, (key, time), if there is one.
   // Mount keys (C) sort before every robot state (X) in its timestamp map.
   std::optional<std::pair<Key, double>> OldestState() const;
@@ -119,6 +122,8 @@ protected:
   // or re-anchors the camera's mount chain as needed
   gtsam::Pose3_ MountFor(const std::string &cameraName,
                          const gtsam::Pose3 &robotTcam);
+  // Whether each robot state gets kPlanarNoise (config planarPrior)
+  bool planarPrior;
   // Whether we've logged falling back to nearest-state snapping since Reset()
   bool warnedSnapping = false;
 
