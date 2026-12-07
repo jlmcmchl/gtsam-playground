@@ -367,8 +367,7 @@ TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
       std::vector<Point2> corners;
       for (const Point3 &c : worldPcorners)
         corners.push_back(camera.project(c));
-      localizer.AddTagObservation({shot, 10, corners, Cal3_S2_(K),
-                                   bodyPcamera,
+      localizer.AddTagObservation({shot, 10, corners, Cal3_S2_(K), bodyPcamera,
                                    noiseModel::Isotropic::Sigma(2, 1.0)});
     }
     localizer.Optimize();

@@ -61,11 +61,9 @@ static Pose3 ScaleTranslation(const Pose3 &delta, double s,
   return Pose3(delta.rotation(), s * delta.translation());
 }
 
-FixedLagSmoother::Result
-TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
-                            const Values &newTheta,
-                            const KeyTimestampMap &timestamps,
-                            const FactorIndices &factorsToRemove) {
+FixedLagSmoother::Result TimeOrderedSmoother::update(
+    const NonlinearFactorGraph &newFactors, const Values &newTheta,
+    const KeyTimestampMap &timestamps, const FactorIndices &factorsToRemove) {
   // The base smoother orders the keys iSAM2 re-eliminates as "expiring keys
   // first, the rest by COLAMD" (or, with newestKeysLast, "new factors' keys
   // last"). Either way COLAMD is free to eliminate a newer key before an
@@ -160,7 +158,8 @@ TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
     std::vector<std::pair<double, Key>> byTime;
     byTime.reserve(affected.size());
     for (Key key : affected)
-      if (const auto t = keyTimestampMap_.find(key); t != keyTimestampMap_.end())
+      if (const auto t = keyTimestampMap_.find(key);
+          t != keyTimestampMap_.end())
         byTime.emplace_back(t->second, key);
     std::sort(byTime.begin(), byTime.end());
     int group = 0;
