@@ -1,2 +1,0 @@
-
-camera = gtsam.sys
