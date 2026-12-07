@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28..3.32)
 
-project(gtsam-playground CXX)
+project(gtsam-playground C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(MSVC)
@@ -26,79 +26,10 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 #   set(CMAKE_CXX_COMPILER_LAUNCHER "ccache")
 # endif()
 
-set(BUILD_SHARED_LIBS OFF)
-
-include(FetchContent)
-
 find_package(OpenCV REQUIRED COMPONENTS core calib3d)
 
-# Fetch Eigen -- From thirdparty-gtsam
-message("Fetching Eigen")
-set(EIGEN_BUILD_BLAS OFF)
-set(EIGEN_BUILD_LAPACK OFF)
-set(EIGEN_BUILD_CMAKE_PACKAGE ON)
-FetchContent_Declare(
-    Eigen3
-    GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
-    GIT_TAG bc3b39870ecb690a623a3f49149a358b95c5781d # 5.0.1, same as WPILib v2027.0.0-alpha-8
-    SYSTEM # Ignore warnings
-    # Make gtsam (and our in-tree wpilib build) pick up this Eigen as our system Eigen
-    OVERRIDE_FIND_PACKAGE
-    EXCLUDE_FROM_ALL
-)
-
-# And build GTSAM -- From thirdparty-gtsam
-message("Fetching Gtsam")
-set(GTSAM_COMPILE_OPTIONS_PRIVATE_DEBUG CACHE INTERNAL FORCE)
-set(GTSAM_COMPILE_OPTIONS_PRIVATE_RELWITHDEBINFO CACHE INTERNAL FORCE)
-set(GTSAM_ENABLE_BOOST_SERIALIZATION OFF)
-set(GTSAM_USE_BOOST_FEATURES OFF)
-set(GTSAM_BUILD_PYTHON OFF)
-set(GTSAM_BUILD_EXAMPLES_ALWAYS OFF)
-set(GTSAM_BUILD_TESTS OFF)
-set(GTSAM_FORCE_SHARED_LIB OFF)
-set(GTSAM_FORCE_STATIC_LIB ON)
-set(GTSAM_USE_SYSTEM_EIGEN ON)
-
-FetchContent_Declare(
-    gtsam
-    GIT_REPOSITORY https://github.com/borglab/gtsam
-    # develop as of 2026-12-02: 4.3.0 plus post-release iSAM2/fixed-lag fixes
-    GIT_TAG ea29c3220fa152f50957340b203e6d9744ecc7ab
-    EXCLUDE_FROM_ALL
-)
-FetchContent_MakeAvailable(gtsam)
-
-set(WPILIB_DIR "" CACHE PATH "Path to existing WPILib clone, if any")
-
-set(WPILIB_WITH_SIMULATION_MODULES OFF)
-set(WPILIB_WITH_TESTS OFF)
-set(WPILIB_WITH_WPILIB ON)
-set(WPILIB_NO_WERROR ON)
-set(WPILIB_WITH_CSCORE OFF)
-set(WPILIB_WITH_GUI OFF)
-set(WPILIB_WITH_FIELDS ON) # AprilTag field layouts moved here in 2027
-set(WPILIB_USE_SYSTEM_EIGEN ON) # use the same eigen that we're using for gtsam, just so we're using the same exact eigen everywhere
-
-# this probably doesnt work right if the build dir isnt clean and wpilib_dir becomes defined
-if(WPILIB_DIR STREQUAL "")
-    # fetch it ourselves
-    message("Fetching WPILib")
-    FetchContent_Declare(
-        allwpilib
-        GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib
-        GIT_TAG refs/tags/v2027.0.0-alpha-8
-        GIT_SHALLOW 1
-        EXCLUDE_FROM_ALL
-    )
-    FetchContent_MakeAvailable(allwpilib)
-else()
-    add_subdirectory(
-        ${WPILIB_DIR}
-        ${CMAKE_BINARY_DIR}/allwpilib
-        EXCLUDE_FROM_ALL
-    )
-endif()
+# Eigen, GTSAM, WPILib and googletest: prebuilt once and shared, or fetched; see the file
+include(cmake/deps.cmake)
 
 add_library(
     gtsam-localizer
@@ -132,18 +63,6 @@ install(TARGETS gtsam-node)
 # Replays a sim wpilog's node inputs over NT in real time; see sim/README.md
 add_executable(nt-replay tools/nt_replay.cpp)
 target_link_libraries(nt-replay ntcore datalog)
-
-set(gtest_build_tests OFF CACHE BOOL "" INTERNAL) # we dont wanna include python pointlessly (update: its still getting find_packaged somewhere)
-set(gtest_build_samples OFF CACHE BOOL "" INTERNAL)
-set(gtest_force_shared_crt ON CACHE BOOL "" INTERNAL) # for windows, says the original comment
-
-FetchContent_Declare(
-    googletest
-    URL
-        https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip
-    EXCLUDE_FROM_ALL
-)
-FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
