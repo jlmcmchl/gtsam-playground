@@ -63,7 +63,8 @@ set(GTSAM_USE_SYSTEM_EIGEN ON)
 FetchContent_Declare(
     gtsam
     GIT_REPOSITORY https://github.com/borglab/gtsam
-    GIT_TAG a16dff37e6f3248bce67432754375d33f849388a
+    # develop as of 2026-12-02: 4.3.0 plus post-release iSAM2/fixed-lag fixes
+    GIT_TAG ea29c3220fa152f50957340b203e6d9744ecc7ab
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(gtsam)
