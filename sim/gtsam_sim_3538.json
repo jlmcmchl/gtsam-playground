@@ -1,0 +1,42 @@
+{
+  "rootTableName": "/gtsam_meme",
+  "ntServerURI": "localhost",
+  "cameras": [
+    {
+      "subtableName": "Front Left",
+      "pixelNoise": 10
+    },
+    {
+      "subtableName": "Front Right",
+      "pixelNoise": 10
+    },
+    {
+      "subtableName": "Back Right",
+      "pixelNoise": 10
+    },
+    {
+      "subtableName": "Back Left",
+      "pixelNoise": 10
+    }
+  ],
+  "rotNoise": [
+    0.0087263889,
+    0.0087263889,
+    0.0087263889
+  ],
+  "transNoise": [
+    0.004,
+    0.004,
+    0.004
+  ],
+  "rotNoisePerSqrtRadian": [
+    0.01,
+    0.01,
+    0.01
+  ],
+  "transNoisePerSqrtMeter": [
+    0.1,
+    0.1,
+    0.1
+  ]
+}

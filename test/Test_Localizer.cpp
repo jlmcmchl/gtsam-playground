@@ -255,3 +255,47 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
   EXPECT_LT(Rot3::Logmap(est.rotation().between(truth.rotation())).norm(),
             0.01);
 }
+
+// A detection can only come from a tag in front of the camera. If the tag's
+// predicted position is behind it, the ID or robotTcam is wrong (or the
+// estimate is far off): the projection mirrors through the camera center and
+// would drag the pose toward a nonsense fit, so the frame is rejected.
+TEST(LocalizerTest, RejectsTagBehindCamera) {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(1.0), Vector3::Constant(1.0);
+  auto odomNoise = noiseModel::Isotropic::Sigma(6, 0.01);
+
+  // Tag 10 faces -x; the robot sits 1.7 m in front of it facing away, so the
+  // tag is behind the camera. The corners are what a camera facing the tag
+  // would see, as if a tag on the other side were mis-read as 10.
+  const Pose3 facingTag{Rot3(), Point3{10, 4.0, 0}};
+  const Pose3 robot{Rot3::Yaw(M_PI), Point3{10, 4.0, 0}};
+  PinholeCamera<Cal3_S2> camera(facingTag.compose(bodyPcamera), K);
+  const auto worldPcorners = TagModel::WorldToCorners(10).value();
+  std::vector<Point2> corners;
+  for (const Point3 &c : worldPcorners)
+    corners.push_back(camera.project(c));
+
+  Localizer localizer;
+  localizer.Reset(robot, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  localizer.AddOdometry({100'000, Pose3(), odomNoise});
+  localizer.Optimize();
+  localizer.AddOdometry({200'000, Pose3(), odomNoise});
+
+  // Before the newest smoother state, and between it and a pending one
+  EXPECT_FALSE(localizer.AddTagObservation(
+      {50'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+  EXPECT_FALSE(localizer.AddTagObservation(
+      {150'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+  // The same corners on a robot that faces the tag are fine
+  Localizer facing;
+  facing.Reset(facingTag, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  facing.AddOdometry({100'000, Pose3(), odomNoise});
+  facing.Optimize();
+  EXPECT_TRUE(facing.AddTagObservation(
+      {50'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+}
