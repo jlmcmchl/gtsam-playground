@@ -63,7 +63,8 @@ set(GTSAM_USE_SYSTEM_EIGEN ON)
 FetchContent_Declare(
     gtsam
     GIT_REPOSITORY https://github.com/borglab/gtsam
-    GIT_TAG a16dff37e6f3248bce67432754375d33f849388a
+    # develop as of 2026-12-02: 4.3.0 plus post-release iSAM2/fixed-lag fixes
+    GIT_TAG ea29c3220fa152f50957340b203e6d9744ecc7ab
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(gtsam)
@@ -127,6 +128,10 @@ add_executable(gtsam-node src/gtsam_tags_node.cpp)
 target_link_libraries(gtsam-node gtsam-localizer)
 
 install(TARGETS gtsam-node)
+
+# Replays a sim wpilog's node inputs over NT in real time; see sim/README.md
+add_executable(nt-replay tools/nt_replay.cpp)
+target_link_libraries(nt-replay ntcore datalog)
 
 set(gtest_build_tests OFF CACHE BOOL "" INTERNAL) # we dont wanna include python pointlessly (update: its still getting find_packaged somewhere)
 set(gtest_build_samples OFF CACHE BOOL "" INTERNAL)

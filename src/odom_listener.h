@@ -60,7 +60,4 @@ private:
   std::map<int64_t, double> slipScales;
 
   LocalizerConfig config;
-  ::gtsam::SharedNoiseModel priorNoise;
-
-  std::optional<Timestamped<Pose3WithNoise>> newPriorPose;
 };
