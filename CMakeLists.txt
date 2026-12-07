@@ -64,6 +64,10 @@ install(TARGETS gtsam-node)
 add_executable(nt-replay tools/nt_replay.cpp)
 target_link_libraries(nt-replay ntcore datalog)
 
+# Records the node's NT inputs and outputs on the coprocessor; see tools/README.md
+add_executable(gtsam-recorder tools/gtsam_recorder.cpp)
+target_link_libraries(gtsam-recorder ntcore datalog)
+
 enable_testing()
 
 add_executable(

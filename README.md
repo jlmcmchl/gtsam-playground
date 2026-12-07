@@ -76,6 +76,10 @@ scripts/arm64.sh deploy                # cross-build into build-arm64/, copy a s
 scripts/arm64.sh run                   # deploy, then run on the box in the foreground
 ```
 
+To run the node on a robot coprocessor as a systemd service, with `gtsam-recorder` next to it
+recording its inputs for replay (see [tools/README.md](tools/README.md)), use
+`scripts/deploy.sh <host>`.
+
 `run` uses `sim/gtsam_sim.json` with `ntServerURI` set to this machine's address on the route to the box, so the node connects to a sim running here. Pass a config path to use that file instead. `TARGET` sets the SSH destination (default `photon@photonvision.local`), and `NT_SERVER` and `GTSAM_NT_PORT` set where the node connects. To run the sim against the node on the box, use the same port on both sides:
 
 ```bash
