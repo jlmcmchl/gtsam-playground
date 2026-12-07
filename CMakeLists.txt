@@ -153,6 +153,7 @@ add_executable(
     test/Test_Config.cpp
     test/Test_OdomNoise.cpp
     test/Test_LocalizerRunner.cpp
+    test/Test_InputValidation.cpp
 )
 
 target_link_libraries(localizer_test GTest::gtest_main gtsam-localizer)

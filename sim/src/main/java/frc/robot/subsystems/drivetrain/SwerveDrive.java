@@ -32,6 +32,7 @@ import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -357,6 +358,12 @@ public class SwerveDrive {
                 swerveDriveSim.reset(
                         new Pose2d(p.getTranslation().plus(extra), p.getRotation()), true);
             }
+        }
+        if (noise.slip || noise.collision) {
+            var p = swerveDriveSim.getPose();
+            var v = kinematics.toChassisVelocities(swerveDriveSim.getModuleStates());
+            var wheelVel = new Translation2d(v.vx, v.vy).rotateBy(p.getRotation());
+            swerveDriveSim.reset(noise.contact(lastTruePose, p, wheelVel, Robot.DEFAULT_PERIOD), true);
         }
         var truePose = swerveDriveSim.getPose();
         double dYaw = truePose.getRotation().minus(lastTruePose.getRotation()).getRadians();

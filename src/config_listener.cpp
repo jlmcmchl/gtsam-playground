@@ -24,6 +24,8 @@
 
 #include "config_listener.h"
 
+#include <print>
+
 #include <wpi/nt/NetworkTableInstance.hpp>
 
 // Stdev on every component (rad, rad, rad, m, m, m) of the pose prior the
@@ -66,12 +68,19 @@ ConfigListener::NewTagLayout() {
 
 std::optional<Timestamped<Pose3WithNoise>> ConfigListener::NewPosePrior() {
   const auto newGuesses = initialGuessSub.ReadQueue();
+  rejected = 0;
   if (newGuesses.size()) {
+    const gtsam::Pose3 pose = Pose3dToGtsamPose3(newGuesses.back().value);
+    // A NaN prior makes the first optimize throw
+    if (!pose.matrix().allFinite()) {
+      std::println("Ignoring non-finite pose prior; waiting for a usable one");
+      rejected = 1;
+      return std::nullopt;
+    }
     return Timestamped<Pose3WithNoise>{
         // NT timestamps are ns since WPILib 2027; the localizer keys on us
         static_cast<uint64_t>(newGuesses.back().time / 1000),
-        {Pose3dToGtsamPose3(newGuesses.back().value),
-         gtsam::noiseModel::Isotropic::Sigma(6, kPosePriorSigma)}};
+        {pose, gtsam::noiseModel::Isotropic::Sigma(6, kPosePriorSigma)}};
   }
 
   return std::nullopt;
