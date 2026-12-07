@@ -60,16 +60,6 @@ const auto kMountStepNoise = noiseModel::Isotropic::Sigma(6, 1e-4);
 // A reported robotTcam within this (rad / m) of the chain's anchor is the same
 // mount: float jitter in what the robot publishes doesn't start a new chain.
 constexpr double kSameMountTol = 1e-6;
-// Planar prior (config planarPrior): the robot drives on the floor, so hold
-// z/roll/pitch near 0 and they can't drift during vision gaps and leak into
-// x/y/yaw. Sigmas cover field tilt and carpet: 0.025 rad (~1.4 deg) roll and
-// pitch, 5 cm z; x/y/yaw are effectively free. Not bumps or ramps: while the
-// robot really is tilted it reads z/pitch wrong and pushes the tilt into the
-// camera mounts, so turn it off for a field with them. Pose3 tangent order,
-// body frame: [rx ry rz] [tx ty tz].
-const auto kPlanarNoise = noiseModel::Diagonal::Sigmas(
-    (Vector6() << Vector3(0.025, 0.025, 1e3), Vector3(1e3, 1e3, 0.05))
-        .finished());
 // Odometry translation scale: prior around 1 at Reset, then a new key every
 // period, linked by a random walk of kScaleWalkPerSqrtSec. The scale is only
 // observable while driving with tags in view; otherwise it just holds.
@@ -211,6 +201,16 @@ FixedLagSmoother::Result TimeOrderedSmoother::update(
   return Result();
 }
 
+// Planar prior (config planarPrior): the robot drives on the floor, so hold
+// z/roll/pitch near 0 and they can't drift during vision gaps and leak into
+// x/y/yaw. Sigmas cover field tilt and carpet: 0.025 rad (~1.4 deg) roll and
+// pitch, 5 cm z; x/y/yaw are effectively free. Not bumps or ramps: while the
+// robot really is tilted it reads z/pitch wrong and pushes the tilt into the
+// camera mounts, so turn it off for a field with them. Pose3 tangent order,
+// body frame: [rx ry rz] [tx ty tz].
+const auto kPlanarNoise = noiseModel::Diagonal::Sigmas(
+    (Vector6() << Vector3(0.025, 0.025, 1e3), Vector3(1e3, 1e3, 0.05))
+        .finished());
 Localizer::Localizer(bool planarPrior) : planarPrior(planarPrior) {
   IncrementalFixedLagSmootherParams parameters;
   parameters.isam2.findUnusedFactorSlots = true;
