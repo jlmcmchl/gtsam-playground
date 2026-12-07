@@ -141,4 +141,4 @@ Publishers
 
 # Notes
 
-WPILib uses a version of Eigen from https://github.com/wpilibsuite/allwpilib/blob/main/upstream_utils/update_eigen.py#L100 SHA is 96880810295b65d77057f4a7fb83a99a590122ad
+WPILib v2027.0.0-alpha-8 vendors Eigen 5.0.1 (`tag = "5.0.1"` in [upstream_utils/eigen.py](https://github.com/wpilibsuite/allwpilib/blob/v2027.0.0-alpha-8/upstream_utils/eigen.py)). CMakeLists.txt fetches the same Eigen 5.0.1 (`bc3b39870ecb690a623a3f49149a358b95c5781d`) and builds both GTSAM and WPILib against it (`GTSAM_USE_SYSTEM_EIGEN`, `WPILIB_USE_SYSTEM_EIGEN`). When bumping WPILib, check that file and move the Eigen pin with it.

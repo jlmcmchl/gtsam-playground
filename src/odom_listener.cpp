@@ -24,7 +24,9 @@
 
 #include "odom_listener.h"
 
+#include <algorithm>
 #include <cmath>
+#include <print>
 
 #include <wpi/nt/NetworkTableInstance.hpp>
 
@@ -67,9 +69,33 @@ std::vector<OdometryObservation> OdomListener::Update() {
 
   std::vector<OdometryObservation> ret;
   ret.reserve(odom.size());
+  rejected = 0;
 
   for (const auto &o : odom) {
     auto &twist = o.value;
+
+    // A NaN (e.g. a gyro dropping out) would make every optimize throw.
+    // Finite steps are taken as sent, however large: only the robot knows
+    // what motion is plausible for it.
+    const double components[] = {twist.rx.to<double>(), twist.ry.to<double>(),
+                                 twist.rz.to<double>(), twist.dx.to<double>(),
+                                 twist.dy.to<double>(), twist.dz.to<double>()};
+    const bool finite = std::ranges::all_of(
+        components, [](double v) { return std::isfinite(v); });
+    if (!finite) {
+      if (!loggedRejected) {
+        std::println("Odometry: dropping non-finite twist at {} us; logging "
+                     "again once it recovers",
+                     o.time / 1000);
+        loggedRejected = true;
+      }
+      rejected++;
+      continue;
+    }
+    if (loggedRejected) {
+      std::println("Odometry: usable again at {} us", o.time / 1000);
+      loggedRejected = false;
+    }
 
     Vector6 eigenTwist;
     eigenTwist << twist.rx.to<double>(), twist.ry.to<double>(),

@@ -23,6 +23,10 @@ cmake .. \
     -DCMAKE_PREFIX_PATH=/workspace/prefix
 
 ninja -j$(nproc)
+
+# Test the binaries this image ships; tests read test/resources relative to the repo root
+(cd "${PROJECT}" && ./build/bin/localizer_test)
+
 ninja install
 
 # Compress gtsam-node executable

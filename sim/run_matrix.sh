@@ -63,11 +63,25 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd)  # runs log to $OUT from the sim dir
 ./gradlew build extractReleaseNative -x test -q --console=plain || exit 1
 export SIM_SPEED=${SIM_SPEED:-1}
 # Limited vision runs one camera, and the node waits for every configured camera
-if [ -z "${NODE_CONFIG:-}" ]; then NODE_CONFIG=gtsam_sim.json; [ "${SIM_VISION:-}" = limited ] && NODE_CONFIG=gtsam_sim_1cam.json; fi
+if [ -z "${NODE_CONFIG:-}" ]; then
+  NODE_CONFIG=gtsam_sim.json
+  [ "${SIM_VISION:-}" = limited ] && NODE_CONFIG=gtsam_sim_1cam.json
+  [ "${SIM_CAMERAS:-}" = 3538 ] && NODE_CONFIG=gtsam_sim_3538.json
+fi
 export NODE_CONFIG
 export NODE=${NODE:-$PWD/../build/bin/gtsam-node} JAR=$PWD/build/libs/sim.jar LIB=$PWD/build/jni/release OUT
 export PORT_BASE=${PORT_BASE:-20000}
-nruns=$(( $(wc -w <<<"$SEEDS") * $(wc -w <<<"$SCENARIOS") * $(wc -w <<<"$NOISES") ))
+# One line per run: index scenario noise seed
+runs=$(
+  i=0
+  for seed in $SEEDS; do for s in $SCENARIOS; do for n in $NOISES; do
+    # slip needs translational acceleration and collisions need moving wheels, so these would
+    # repeat none
+    case "$s:$n" in SPIN:slip | STATIONARY:slip | STATIONARY:collision) continue ;; esac
+    echo "$i $s $n $seed"; i=$((i + 1))
+  done; done; done
+)
+nruns=$(wc -l <<<"$runs")
 # Up front, so an overlapping sweep stops before it starts anything. This is a snapshot (the other
 # sweep binds its later ports only as its runs start), so run_one checks its own port again.
 busy=$(busy_ports "$PORT_BASE" "$nruns")
@@ -114,13 +128,8 @@ run_one() {  # args: index scenario noise seed
 export -f run_one
 
 # In the background so a signal runs the trap right away; bash defers traps until a foreground
-# pipeline finishes
-{
-  i=0
-  for seed in $SEEDS; do for s in $SCENARIOS; do for n in $NOISES; do
-    echo "$i $s $n $seed"; i=$((i + 1))
-  done; done; done | xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _ | tee "$OUT/runs.txt"
-} &
+# pipeline finishes. Grouped so `wait` gets the whole pipeline's status (pipefail), not tee's.
+{ xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _ <<<"$runs" | tee "$OUT/runs.txt"; } &
 wait $!
 status=$?
 
