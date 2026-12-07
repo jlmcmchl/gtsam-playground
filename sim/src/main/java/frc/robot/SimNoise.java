@@ -47,7 +47,10 @@ import java.util.stream.Collectors;
  * (against a wall or another robot) while the wheels keep spinning at the commanded speed, so
  * odometry reports travel that never happened. Separate random stream.
  *
- * <p>Per-run constants are drawn once from SIM_SEED (default 1) so runs are repeatable.
+ * <p>Per-run constants are drawn once from SIM_SEED (default 1), and the per-step streams (gyro
+ * random walk, outlier, collision, photonlib's pixel noise and latency) are seeded from it too.
+ * Together with Robot's held and paced clock, this makes a run's sim side (truth, odometry,
+ * frames, WPILib estimate) identical for the same seed; only gtsam-node's NT batching varies.
  */
 public final class SimNoise {
     // Magnitudes (1 sigma for drawn values). Ballpark FRC swerve figures, not measurements.
@@ -71,6 +74,11 @@ public final class SimNoise {
     public final boolean cam;
     /** Real mount = configured robotToCam.plus(camError[i]), i.e. the error is in the camera frame. */
     public final Transform3d[] camError = new Transform3d[4];
+    /**
+     * Seed for photonlib's pixel noise and latency on camera i (see Vision). Drawn from their own
+     * stream, not seed + i, so cameras of neighbouring seeds don't share a stream.
+     */
+    private final long[] cameraSeeds = new long[camError.length];
     public static final double kOutlierWrongIdProb = 0.03;
     public static final double kOutlierCornerProb = 0.05;
     public static final double kOutlierCornerMinPx = 20, kOutlierCornerMaxPx = 60;
@@ -122,6 +130,8 @@ public final class SimNoise {
             var rot = new Rotation3d(camRand.nextGaussian() * r, camRand.nextGaussian() * r, camRand.nextGaussian() * r);
             camError[i] = cam ? new Transform3d(tr, rot) : Transform3d.ZERO;
         }
+        var cameraSeedRand = new Random(seed + 4_000_003);
+        for (int i = 0; i < cameraSeeds.length; i++) cameraSeeds[i] = cameraSeedRand.nextLong();
         wearFraction = wear ? Double.parseDouble(System.getenv().getOrDefault("SIM_WEAR_PCT", "5")) / 100 : 0;
         wheel = all || on.contains("wheel");
         azimuth = all || on.contains("azimuth");
@@ -150,6 +160,11 @@ public final class SimNoise {
         String spec = System.getenv().getOrDefault("SIM_NOISE", "none");
         long seed = Long.parseLong(System.getenv().getOrDefault("SIM_SEED", "1"));
         return new SimNoise(spec, seed);
+    }
+
+    /** Seed for photonlib's pixel noise and latency on camera i (SimCameraProperties.setRandomSeed). */
+    public long cameraSeed(int i) {
+        return cameraSeeds[i];
     }
 
     /** One step of gyro angle random walk, radians. */
