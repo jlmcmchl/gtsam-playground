@@ -55,6 +55,10 @@ struct LocalizerConfig {
   // cameras
   std::vector<CameraConfig> cameras;
 
+  // Hold z/roll/pitch of every robot state near 0: a flat field, with the
+  // robot frame on the floor. Optional, default true.
+  bool planarPrior = true;
+
   void print(std::string_view prefix = "");
 };
 

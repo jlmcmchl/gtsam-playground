@@ -63,7 +63,8 @@ class Localizer {
   using LandmarkMap = std::map<Key, SmartFactor::shared_ptr>;
 
 public:
-  Localizer();
+  // planarPrior: hold z/roll/pitch of every robot state near 0 (flat field)
+  explicit Localizer(bool planarPrior = true);
 
   /**
    * Add a prior factor on the world->robot pose
@@ -109,6 +110,10 @@ protected:
   // Odometry delta leading into each state: key -> (previous key, prevTkey).
   // Used to interpolate vision observations between odometry states.
   std::map<Key, std::pair<Key, gtsam::Pose3>> odomDeltaInto{};
+  // Planar prior on a robot state, if enabled
+  void AddPlanarPrior(Key state, const gtsam::Pose3 &guess);
+  // Whether each robot state gets kPlanarNoise (config planarPrior)
+  bool planarPrior;
   // Whether we've logged falling back to nearest-state snapping since Reset()
   bool warnedSnapping = false;
 

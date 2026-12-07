@@ -183,7 +183,18 @@ FixedLagSmoother::Result TimeOrderedSmoother::update(
   return Result();
 }
 
-Localizer::Localizer() {
+// Planar prior (config planarPrior): the robot drives on the floor, so hold
+// z/roll/pitch near 0 and they can't drift during vision gaps and leak into
+// x/y/yaw. Sigmas cover field tilt and carpet: 0.025 rad (~1.4 deg) roll and
+// pitch, 5 cm z; x/y/yaw are effectively free. Not bumps or ramps: while the
+// robot really is tilted the prior pulls the estimate flat against the
+// cameras, so turn it off for a field with them. Pose3 tangent order, body
+// frame: [rx ry rz] [tx ty tz].
+const auto kPlanarNoise = noiseModel::Diagonal::Sigmas(
+    (Vector6() << Vector3(0.025, 0.025, 1e3), Vector3(1e3, 1e3, 0.05))
+        .finished());
+
+Localizer::Localizer(bool planarPrior) : planarPrior(planarPrior) {
   IncrementalFixedLagSmootherParams parameters;
   parameters.isam2.findUnusedFactorSlots = true;
   // Unused: TimeOrderedSmoother sets the whole ordering itself.
@@ -213,6 +224,7 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   warnedSnapping = false;
 
   graph.addPrior(currStateIdx, wTr, noise);
+  AddPlanarPrior(currStateIdx, wTr);
   currentEstimate.insert(currStateIdx, wTr);
   newTimestamps[currStateIdx] = timeUs;
 
@@ -237,10 +249,13 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   uint64_t timeUs = odom.timeUs;
 
   Key newStateIdx = X(timeUs);
-  if (newStateIdx == currStateIdx) {
+  if (newStateIdx <= currStateIdx) {
     // A twist over zero time can't be a factor (it would tie the state to
     // itself), and recording it would overwrite the real step into this state.
-    std::println("Odometry repeats time {} - skipping", timeUs);
+    // An older one would add a second step into an existing state and move
+    // the latest state back in time.
+    std::println("Odometry at {} us is not after the latest state - skipping",
+                 timeUs);
     return;
   }
 
@@ -276,6 +291,7 @@ void Localizer::AddOdometry(OdometryObservation odom) {
   // And get initial guess just by composing previous pose
   wTb_latest =
       wTb_latest.transformPoseFrom(ScaleTranslation(poseDelta, scale_latest));
+  AddPlanarPrior(newStateIdx, wTb_latest);
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
   } catch (const std::exception &e) {
@@ -410,6 +426,17 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
     graph.addExpressionFactor(prediction, measurement, cornerNoise);
   }
   return true;
+}
+
+void Localizer::AddPlanarPrior(Key state, const Pose3 &guess) {
+  if (!planarPrior)
+    return;
+  // Centered on the guess's x/y/yaw (which it barely constrains), so its error
+  // is small and the body-frame rx/ry/tz read as roll/pitch/z.
+  graph.addPrior(
+      state,
+      Pose3(Rot3::Rz(guess.rotation().yaw()), Point3(guess.x(), guess.y(), 0)),
+      kPlanarNoise);
 }
 
 void Localizer::Optimize() {
