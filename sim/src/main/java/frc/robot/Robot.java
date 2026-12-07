@@ -230,6 +230,7 @@ public class Robot extends TimedRobot {
         phase = Phase.DONE;
         if (noise.outlier)
             DataLogManager.log("outliers: wrongId=" + noise.outlierWrongIds + " corner=" + noise.outlierCorners);
+        if (noise.collision) DataLogManager.log("collisions: push=" + noise.pushes + " pin=" + noise.pins);
         DataLogManager.log("done");
         DataLogManager.stop();
         if (clockThread == null) System.exit(exitCode);

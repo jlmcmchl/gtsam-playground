@@ -11,7 +11,7 @@ import sys
 from analyze import BLACKOUT_COLS
 
 EST = [("odom_only", "odometry alone"), ("wpilib_est", "WPILib estimator"), ("gtsam", "gtsam")]
-NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam", "outlier"]
+NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam", "outlier", "slip", "collision"]
 SCENARIOS = ["straight", "strafe", "spin", "stationary", "square", "mixed"]
 COLS = [("pos_rms_cm", "rms cm"), ("pos_max_cm", "max cm"), ("hdg_max_deg", "hdg max°")]
 

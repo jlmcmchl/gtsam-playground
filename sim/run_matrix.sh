@@ -10,7 +10,7 @@ trap 'echo "interrupted" >&2; exit 130' INT TERM
 cd "$(dirname "$0")"
 OUT=${1:-logs/matrix}
 SCENARIOS=${SCENARIOS:-"STRAIGHT STRAFE SPIN STATIONARY SQUARE MIXED"}
-NOISES=${NOISES:-"none gyro wheel wear azimuth carpet+ carpet- quant all cam outlier"}
+NOISES=${NOISES:-"none gyro wheel wear azimuth carpet+ carpet- quant all cam outlier slip collision"}
 SEEDS=${SEEDS:-1}
 JOBS=${JOBS:-6}
 export JAVA_HOME=${JAVA_HOME:-$HOME/wpilib/2027_alpha7/jdk}
