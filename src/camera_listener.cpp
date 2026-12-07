@@ -24,6 +24,8 @@
 
 #include "camera_listener.h"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <print>
 
@@ -154,11 +156,21 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
 
   std::vector<CameraVisionObservation> ret;
   ret.reserve(tags.size());
+  rejected = 0;
 
   // For each tag-array in the queue
   for (const auto &tarr : tags) {
     // For each tag in this tag array
     for (const auto &t : tarr.value) {
+      // Each corner becomes a factor: NaNs would make every optimize throw
+      if (!std::ranges::all_of(t.corners, [](const auto &c) {
+            return std::isfinite(c.first) && std::isfinite(c.second);
+          })) {
+        std::println("Camera {}: dropping tag {} with non-finite corners",
+                     config.subtableName, t.id);
+        rejected++;
+        continue;
+      }
       vector<cv::Point2f> cvCornersIn;
       vector<cv::Point2f> cvCornersOut;
       cvCornersIn.reserve(4);

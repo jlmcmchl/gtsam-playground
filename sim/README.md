@@ -2,7 +2,8 @@
 
 A headless WPILib 2027 robot sim (swerve drive, two simulated PhotonVision cameras) that feeds
 gtsam-node over NT and logs truth, the WPILib pose estimator and gtsam's estimate for comparison.
-Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the model and results.
+Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the model and results
+and `FINDINGS.md` for a summary.
 
 ## Requirements
 - WPILib 2027.0.0-alpha-8 installed under `~/wpilib/2027_alpha7` (its JDK is used by default).
@@ -19,12 +20,36 @@ Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the
 ./run_matrix.sh logs/matrix                     # every scenario x noise setting
 SCENARIOS=MIXED NOISES="none wear" JOBS=6 SIM_SPEED=2 ./run_matrix.sh logs/quick
 SIM_VISION=limited ./run_matrix.sh logs/limited # one camera, 20 ft, hub tags only
+SIM_BLACKOUT=3/3 ./run_matrix.sh logs/blackout  # 3 s vision, 3 s none, repeating
+SIM_CAMERAS=3538 ./run_matrix.sh logs/3538     # 3538's 2026 robot: 4 cameras, 1280x800 (gtsam_sim_3538.json)
 ./build_report.py logs/matrix                   # logs/matrix/report.html
 ```
-Each run starts its own node on its own NT port (`GTSAM_NT_PORT`). Results go to
-`OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The runner refuses an
-`OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run failed or has
-estimates that don't line up with truth (`unmatched` column).
+`SIM_CAMERAS=3538` uses team 3538's 2026 cameras (FRC2026 beta `VisionConstants`): four 1280x800,
+92 degree diagonal FOV, their mounts, 0.25+-0.08 px corner noise and 35+-5 ms latency, at
+`SIM_FPS` (default 50). photonlib holds each frame until the previous one's latency has passed, so
+35 ms latency caps a camera at ~28.6 fps (3538's real cameras ran ~28.5); `SIM_LATENCY_MS=10`
+lets it reach ~47 fps at `SIM_FPS=50` (the 20 ms robot loop is the hard cap).
+
+Each run starts its own node on its own NT port (`GTSAM_NT_PORT`): run `i` of the sweep uses
+`PORT_BASE + 2i` (`PORT_BASE` defaults to 20000). Sweeps running at the same time need
+non-overlapping ranges. The runner refuses to start if any of its ports is already listening, and
+each run checks its port again just before it starts its node, failing that run if the port has
+been taken since (two sweeps that start at the same moment can still both get past a check).
+Results go to `OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The
+runner refuses an `OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run
+failed, has estimates that don't line up with truth (`unmatched` column) or has no gtsam estimates.
+SIGINT or SIGTERM to the runner stops the sweep and every node and sim it started (exit 130 or
+143). From a wrapper that starts the runner as a background job of a non-interactive shell, send
+SIGTERM: SIGINT is ignored there, and bash can't trap it.
+
+Runs are repeatable per seed on the sim side, at any `SIM_SPEED`: the sim clock is held until the
+node connects and is always paced (`SIM_SPEED`, default 1), every phase lasts a fixed sim time,
+and photonlib's camera noise is seeded from `SIM_SEED`. The truth, odometry and WPILib estimate are
+identical sample for sample. gtsam's still varies a little, because the node batches whatever NT
+updates have arrived into each ISAM2 update, which depends on wall-clock timing: at `SIM_SPEED=1`
+its RMS and max error repeat to 0.01 cm; at `SIM_SPEED=2` RMS can move by ~0.1 cm on the hardest
+runs and its sample count by a few (e.g. 1596 vs 1600), and speed 1 and speed 2 runs differ by
+about as much.
 
 ## Replay a run against another machine (`nt-replay`)
 `nt-replay` (built with the node, `build/bin/nt-replay`) plays a sim wpilog's node inputs back
@@ -42,3 +67,5 @@ capture time but reached the node in the first robot tick after photon published
 right after that tick's odometry, so its arrival is the first `odom_twist` after the matching
 `/photonvision/<cam>/rawBytes` record (matched on the capture time in its metadata). Frames with
 no photon result to match are sent 80 ms after capture.
+A robot log from `gtsam-recorder` (see [tools/README.md](../tools/README.md)) has the measured
+arrival of every value, and those are used instead.

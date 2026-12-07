@@ -24,10 +24,16 @@
 
 #include "localizer.h"
 
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
 #include "TagModel.h"
+#include "gtsam/nonlinear/BayesTreeMarginalizationHelper.h"
 #include "gtsam/nonlinear/Expression.h"
 
 using namespace gtsam;
+using symbol_shorthand::S;
 using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
@@ -64,28 +70,155 @@ constexpr double kSameMountTol = 1e-6;
 const auto kPlanarNoise = noiseModel::Diagonal::Sigmas(
     (Vector6() << Vector3(0.025, 0.025, 1e3), Vector3(1e3, 1e3, 0.05))
         .finished());
-// States older than kSmootherLagUs are marginalized, but only once the
-// oldest is this much older, and then all of them at once.
-// Marginalizing one state per update, a mount key tying ~50 states together
-// left the oldest one off the Bayes tree's leaves on a third of updates, and
-// each of those re-eliminated ~100 variables (#23: median loop 1.8 ms, p90
-// 7.6 ms vs 0.7 / 1.1 on base). Batched, that happens twice a second.
-// ponytail: done by toggling the lag from Optimize(), not a smoother subclass;
-// #19's NewestLastSmoother ordering added nothing on top of batching (sim
-// p90 0.93 vs 0.95 ms). Ceiling: one ~4-5 ms update every 0.5 s; a shorter
-// period trades that spike for more frequent ones.
-constexpr double kMarginalizeEveryUs = 0.5e6;
+// Odometry translation scale: prior around 1 at Reset, then a new key every
+// period, linked by a random walk of kScaleWalkPerSqrtSec. The scale is only
+// observable while driving with tags in view; otherwise it just holds.
+// ponytail: one scalar for all directions. Direction-dependent bias (carpet
+// nap) only gets its average; a per-axis scale is the upgrade if that bites.
+constexpr double kScalePriorSigma = 0.1;
+constexpr double kScaleWalkPerSqrtSec = 0.01;
+constexpr uint64_t kScaleKeyPeriodUs = 1'000'000;
+
+// odometry step with its translation multiplied by s; rotation (gyro) is kept
+static Pose3 ScaleTranslation(const Pose3 &delta, double s,
+                              OptionalJacobian<6, 1> H = {}) {
+  if (H) {
+    // d/ds of the translation, in the scaled pose's own frame
+    *H << Vector3::Zero(), delta.rotation().unrotate(delta.translation());
+  }
+  return Pose3(delta.rotation(), s * delta.translation());
+}
+
+FixedLagSmoother::Result TimeOrderedSmoother::update(
+    const NonlinearFactorGraph &newFactors, const Values &newTheta,
+    const KeyTimestampMap &timestamps, const FactorIndices &factorsToRemove) {
+  // The base smoother orders the keys iSAM2 re-eliminates as "expiring keys
+  // first, the rest by COLAMD" (or, with newestKeysLast, "new factors' keys
+  // last"). Either way COLAMD is free to eliminate a newer key before an
+  // older one. Then a new state can land below its predecessor in the Bayes
+  // tree, so every update re-eliminates the chain up to the root, or the
+  // oldest state ends up above newer ones and is no leaf when it expires, so
+  // the marginalization re-eliminates its whole subtree (up to the window).
+  // The scale key, joined to its second's ~50 states, made COLAMD do both
+  // far more often (#19: loop median +47%, p99 2x on the RUBIK Pi).
+  //
+  // So constrain every key to its own timestamp: one group per distinct
+  // time, oldest first. Each scale key is stamped with its newest state and
+  // is eliminated right after it. The tree is then a chain in time: the
+  // oldest key is always a leaf, the newest is in the root, and an update
+  // re-eliminates only from the oldest key it touches (a late camera frame,
+  // a relinearized state) to the newest.
+  //
+  // iSAM2 keeps only the groups of the keys it re-eliminates, so the labels
+  // have gaps; Ordering::ColamdConstrained compacts them since borglab/gtsam
+  // de0df86df (in our pinned develop, not in 4.3.0, where gaps past the key
+  // count overrun CCOLAMD).
+  // ponytail: a copy of the core of the base update (GTSAM develop
+  // 2026-12-02) without its pending-value, retain/release and validation
+  // handling, none of which the localizer uses: every key it stamps comes
+  // with a factor.
+  updateKeyTimestampMap(timestamps);
+  const KeyVector expiring =
+      findKeysBefore(getCurrentTimestamp() - smootherLag_);
+
+  // Normally empty now; kept so a non-leaf expiring key is still handled.
+  const auto additional =
+      BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
+          isam_, expiring);
+  KeyList reeliminate(additional.begin(), additional.end());
+  // The order only applies to keys iSAM2 re-eliminates. A key stamped with
+  // the current time but in no new factor (with #23, a camera mount that saw
+  // no tag this update) would keep its old place, sink as newer states are
+  // added above it, and pull that whole stretch back in when a factor finally
+  // touches it. Re-eliminating the current keys every update keeps them in
+  // the root, where that costs nothing extra.
+  const double now = getCurrentTimestamp();
+  const VariableIndex &variableIndex = isam_.getVariableIndex();
+  for (auto it = timestampKeyMap_.lower_bound(now);
+       it != timestampKeyMap_.end(); ++it)
+    if (variableIndex.find(it->second) != variableIndex.end())
+      reeliminate.push_back(it->second);
+  // Groups: one per distinct timestamp, oldest first. iSAM2 copies and
+  // filters this map every update, which for the whole window cost ~0.5 ms
+  // on the RUBIK Pi. So except on updates where iSAM2 may relinearize (and
+  // so re-eliminate keys we can't predict), give groups only to the keys it
+  // will re-eliminate: those of the new factors and the extra keys, and every
+  // clique above them up to the root. A key iSAM2 re-eliminates without a
+  // group would go first (group 0), with the expiring keys.
+  ++updates_;
+  const ISAM2Params &isamParams = isam_.params();
+  const bool mayRelinearize = isamParams.enableRelinearization &&
+                              updates_ % isamParams.relinearizeSkip == 0;
+  FastMap<Key, int> groups;
+  // Small windows (just after a reset) may take iSAM2's batch path, which
+  // re-eliminates everything; the full map is cheap there anyway.
+  if (mayRelinearize || timestampKeyMap_.size() < 64) {
+    int group = 0;
+    double lastTime = -1;
+    for (const auto &[time, key] : timestampKeyMap_) {
+      if (time != lastTime) {
+        ++group;
+        lastTime = time;
+      }
+      groups[key] = group;
+    }
+  } else {
+    KeySet affected;
+    const auto &nodes = isam_.nodes();
+    const auto addPath = [&](Key key) {
+      const auto node = nodes.find(key);
+      if (node == nodes.end()) {
+        affected.insert(key);
+        return;
+      }
+      for (ISAM2::sharedClique c = node->second; c; c = c->parent()) {
+        bool added = false;
+        for (Key frontal : c->conditional()->frontals())
+          added |= affected.insert(frontal).second;
+        if (!added)
+          break; // this clique and everything above it is already in
+      }
+    };
+    for (Key key : newFactors.keys())
+      addPath(key);
+    for (Key key : reeliminate)
+      addPath(key);
+    std::vector<std::pair<double, Key>> byTime;
+    byTime.reserve(affected.size());
+    for (Key key : affected)
+      if (const auto t = keyTimestampMap_.find(key);
+          t != keyTimestampMap_.end())
+        byTime.emplace_back(t->second, key);
+    std::sort(byTime.begin(), byTime.end());
+    int group = 0;
+    double lastTime = -1;
+    for (const auto &[time, key] : byTime) {
+      if (time != lastTime) {
+        ++group;
+        lastTime = time;
+      }
+      groups[key] = group;
+    }
+  }
+  for (Key key : expiring)
+    groups[key] = 0;
+
+  isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
+                             reeliminate);
+  if (!expiring.empty())
+    isam_.marginalizeLeaves(FastList<Key>(expiring.begin(), expiring.end()));
+  eraseKeyTimestampMap(expiring);
+  return Result();
+}
 
 Localizer::Localizer(bool planarPrior) : planarPrior(planarPrior) {
   IncrementalFixedLagSmootherParams parameters;
   parameters.isam2.findUnusedFactorSlots = true;
-  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
-  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
-  // it then pulls into the root). Keep the old ordering.
+  // Unused: TimeOrderedSmoother sets the whole ordering itself.
   parameters.newestKeysLast = false;
   parameters.isam2.print();
 
-  smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
+  smootherISAM2 = TimeOrderedSmoother(kSmootherLagUs, parameters);
 }
 
 void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
@@ -97,8 +230,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   // smootherParams(), not params(): params() is only the iSAM2 part and would
   // silently restore newestKeysLast = true.
-  smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.smootherParams());
+  smootherISAM2 = TimeOrderedSmoother(smootherISAM2.smootherLag(),
+                                      smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();
@@ -114,6 +247,18 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   newTimestamps[currStateIdx] = timeUs;
 
   wTb_latest = wTr;
+
+  // Wheel wear doesn't change at a pose reset: keep the learned scale, with
+  // the fresh prior's sigma. A scale outside the prior's 3 sigma likely comes
+  // from a diverged solve (the runner resets after one), so start over at 1.
+  if (!(std::abs(scale_latest - 1.0) <= 3 * kScalePriorSigma))
+    scale_latest = 1.0;
+  currScaleKey = S(timeUs);
+  currScaleTimeUs = timeUs;
+  graph.addPrior(currScaleKey, scale_latest,
+                 noiseModel::Isotropic::Sigma(1, kScalePriorSigma));
+  currentEstimate.insert(currScaleKey, scale_latest);
+  newTimestamps[currScaleKey] = timeUs;
 }
 
 void Localizer::AddOdometry(OdometryObservation odom) {
@@ -132,12 +277,38 @@ void Localizer::AddOdometry(OdometryObservation odom) {
     return;
   }
 
-  // Add an odometry pose delta from our last state to our new one
-  graph.emplace_shared<BetweenFactor<Pose3>>(currStateIdx, newStateIdx,
-                                             poseDelta, odometryNoise);
+  if (timeUs >= currScaleTimeUs + kScaleKeyPeriodUs) {
+    const Key newScaleKey = S(timeUs);
+    const double dtSec = (timeUs - currScaleTimeUs) * 1e-6;
+    graph.emplace_shared<BetweenFactor<double>>(
+        currScaleKey, newScaleKey, 0.0,
+        noiseModel::Isotropic::Sigma(1,
+                                     kScaleWalkPerSqrtSec * std::sqrt(dtSec)));
+    currentEstimate.insert(newScaleKey, scale_latest);
+    newTimestamps[newScaleKey] = timeUs;
+    currScaleKey = newScaleKey;
+    currScaleTimeUs = timeUs;
+  }
+
+  // Odometry factor from our last state to our new one: their relative pose
+  // should match the reported step with its translation scaled.
+  const Pose3_ scaledDelta(
+      [poseDelta](const double &s, OptionalJacobian<6, 1> H) {
+        return ScaleTranslation(poseDelta, s, H);
+      },
+      Double_(currScaleKey));
+  graph.addExpressionFactor(
+      between(scaledDelta, between(Pose3_(currStateIdx), Pose3_(newStateIdx))),
+      Pose3(), odometryNoise);
+  // Stamp the scale key with its newest state so the smoother marginalizes it
+  // with that state. Stamped at first use, it left the window while ~50 of
+  // its states were still in it, merging them into one dense clique; every
+  // update then re-eliminated the whole tree (~7x loop time).
+  newTimestamps[currScaleKey] = timeUs;
 
   // And get initial guess just by composing previous pose
-  wTb_latest = wTb_latest.transformPoseFrom(poseDelta);
+  wTb_latest =
+      wTb_latest.transformPoseFrom(ScaleTranslation(poseDelta, scale_latest));
   AddPlanarPrior(newStateIdx, wTb_latest);
   try {
     currentEstimate.insert(newStateIdx, wTb_latest);
@@ -227,10 +398,30 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
         attachKey = upper;
     }
   }
-  const Pose3_ robotTcamera_fac = MountFor(obs.cameraName, obs.robotTcamera);
-
   const Pose3_ worldTbody_fac(Pose3_(attachKey), &Pose3::transformPoseFrom,
                               Pose3_(lowerTobs));
+
+  // A detected tag is in front of the camera. If the current estimate puts it
+  // behind, the ID or robotTcam is wrong (or the estimate is): the projection
+  // below doesn't check cheirality, so it would mirror the tag through the
+  // camera center and fuse a nonsense fit.
+  // ponytail: an estimate off by more than ~90 deg of yaw rejects every tag
+  // and can't be pulled back by vision; the robot's prior has to be that good.
+  const Pose3 worldTattach =
+      currentEstimate.exists(attachKey)
+          ? currentEstimate.at<Pose3>(attachKey)
+          : smootherISAM2.calculateEstimate<Pose3>(attachKey);
+  const Pose3 worldTcamera = worldTattach * lowerTobs * obs.robotTcamera;
+  for (const Point3 &worldPcorner : worldPcorners) {
+    if (worldTcamera.transformTo(worldPcorner).z() <= 0) {
+      std::println("Tag {} at {} us is behind the camera - skipping", tagID,
+                   timeUs);
+      return false;
+    }
+  }
+
+  // After the cheirality check: a rejected frame mustn't start a mount chain
+  const Pose3_ robotTcamera_fac = MountFor(obs.cameraName, obs.robotTcamera);
 
   // Cauchy kernel: a corner far off its prediction (misread tag ID, glare on
   // a corner) gets almost no weight instead of pulling at full weight. k = 3
@@ -355,14 +546,6 @@ void Localizer::Optimize() {
     mount.sinceUs = nowUs;
   }
 
-  // Lag of kSmootherLagUs + kMarginalizeEveryUs marginalizes nothing; drop it
-  // to kSmootherLagUs for one update once the oldest state is that old.
-  const auto oldestState = OldestState();
-  smootherISAM2.smootherLag() =
-      oldestState &&
-              oldestState->second < nowUs - kSmootherLagUs - kMarginalizeEveryUs
-          ? kSmootherLagUs
-          : kSmootherLagUs + kMarginalizeEveryUs;
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
 
   // reset the graph; isam wants to be fed factors to be -added-
@@ -379,6 +562,7 @@ void Localizer::Optimize() {
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors
   wTb_latest = smootherISAM2.calculateEstimate<Pose3>(currStateIdx);
+  scale_latest = smootherISAM2.calculateEstimate<double>(currScaleKey);
 }
 
 Matrix Localizer::GetLatestMarginals() const {
@@ -400,7 +584,7 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   ret.reserve(1000);
 
   for (const Values::ConstKeyValuePair &estPair : result) {
-    // robot states only, not camera mounts
+    // robot states only, not camera mounts or scale keys
     if (Symbol(estPair.key).chr() != Symbol(currStateIdx).chr() ||
         estPair.key < start)
       continue;

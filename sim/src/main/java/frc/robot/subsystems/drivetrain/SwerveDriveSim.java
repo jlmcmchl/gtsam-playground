@@ -44,7 +44,6 @@ import org.wpilib.math.system.DCMotor;
 import org.wpilib.system.RobotController;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 
 /**
  * This class attempts to simulate the dynamics of a swerve drive. In simulationPeriodic, users
@@ -76,8 +75,6 @@ public class SwerveDriveSim {
     private final List<Matrix<N2, N1>> driveStates;
     private final double[] steerInputs;
     private final List<Matrix<N2, N1>> steerStates;
-
-    private final Random rand = new Random();
 
     // noiseless "actual" pose of the robot on the field
     private Pose2d pose = new Pose2d();
@@ -364,25 +361,6 @@ public class SwerveDriveSim {
             positions[i] =
                     new SwerveModulePosition(
                             driveStates.get(i).get(0, 0), new Rotation2d(steerStates.get(i).get(0, 0)));
-        }
-        return positions;
-    }
-
-    /**
-     * Get the {@link SwerveModulePosition} of each module with rudimentary noise simulation. The
-     * returned array order matches the kinematics module order. This should be called after {@link
-     * #update(double)}.
-     *
-     * @param driveStdDev The standard deviation in meters of the drive wheel position.
-     * @param steerStdDev The standard deviation in radians of the steer angle.
-     */
-    public SwerveModulePosition[] getNoisyModulePositions(double driveStdDev, double steerStdDev) {
-        var positions = new SwerveModulePosition[numModules];
-        for (int i = 0; i < numModules; i++) {
-            positions[i] =
-                    new SwerveModulePosition(
-                            driveStates.get(i).get(0, 0) + rand.nextGaussian() * driveStdDev,
-                            new Rotation2d(steerStates.get(i).get(0, 0) + rand.nextGaussian() * steerStdDev));
         }
         return positions;
     }

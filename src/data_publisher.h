@@ -33,6 +33,7 @@
 #include <wpi/math/geometry/Pose3d.hpp>
 #include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/DoubleTopic.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
 
@@ -66,6 +67,8 @@ private:
   std::optional<uint64_t> lastTrajTimeUs;
   // standard deviations on rx ry rz tx ty tz
   wpi::nt::DoubleArrayPublisher stdDevPub;
+  // estimated odometry translation scale (true travel / reported)
+  wpi::nt::DoublePublisher odomScalePub;
   wpi::nt::BooleanPublisher readyToOptimizePub;
   wpi::nt::BooleanPublisher hadIssuePub;
 };

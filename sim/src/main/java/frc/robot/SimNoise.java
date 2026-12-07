@@ -25,26 +25,35 @@ import java.util.stream.Collectors;
  * <p>cam (not part of all): each camera's real mount differs from the configured robotToCam by a
  * random offset; frames are rendered from the real mount, estimators use the configured one.
  *
- * <p>outlier (not part of all): detections sent to gtsam-node are sometimes wrong. Per detection,
- * with probability kOutlierWrongIdProb the ID is off by one (a decode error naming a neighbouring
- * tag, so the frame looks plausible), and with probability kOutlierCornerProb one corner is moved
- * kOutlierCornerMinPx..kOutlierCornerMaxPx in a random direction (glare or an occluding edge pulling
- * the quad fit). The WPILib estimator still sees the clean frames.
+ * <p>outlier (not part of all): a stress test for the node's robust vision noise, not a model of a
+ * real detector's error rates. Per detection sent to gtsam-node, with probability
+ * kOutlierWrongIdProb the ID is off by one (a decode error naming a neighbouring tag, so the frame
+ * looks plausible; far more often than a real 36h11 decoder gets one wrong), and with probability
+ * kOutlierCornerProb one corner is moved kOutlierCornerMinFrac..kOutlierCornerMaxFrac of the tag's
+ * mean side length in pixels in a random direction (glare or an occluding edge pulling the quad
+ * fit). A move that would leave the quad non-convex or flip its winding is redrawn, since a real
+ * detector never emits one. The WPILib estimator still sees the clean frames.
  *
  * <p>slip (not part of all): traction-limited tread. Whenever the wheels' field-frame acceleration
- * exceeds kSlipAccel, the excess slips: the encoders over-report travel by kSlipSeconds x excess
- * acceleration x dt per step, in the direction of the acceleration (spinning ahead when launching,
- * skidding when braking or turning hard). kSlipAccel stands in for the traction limit; real carpet
- * grips to ~10 m/s^2, but the scripted scenarios peak around 2 m/s^2.
+ * exceeds kSlipAccel, the excess slips: the true robot lags the wheels by kSlipSeconds x excess
+ * acceleration x dt per step, along the acceleration. The encoders over-report travel when
+ * launching and under-report it when braking (the robot slides on), so a launch and a matching stop
+ * cancel and lasting error comes from turning, where the acceleration is sideways. Only
+ * translational acceleration counts: spinning in place never slips. kSlipAccel stands in for the
+ * traction limit; real carpet grips to ~10 m/s^2, but the scripted scenarios peak around 2 m/s^2.
  *
- * <p>collision (not part of all): while the wheels are moving, events start at random (mean one per
- * kCollisionMeanPeriodS). Half are pushes: over kPushDurationS the true robot is shoved
+ * <p>collision (not part of all): while any wheel turns faster than kCollisionMinWheelSpeed
+ * (spinning in place counts), events start as a Poisson process with mean one per
+ * kCollisionMeanPeriodS, so the count per run varies by seed and can be zero. Half are pushes: over kPushDurationS the true robot is shoved
  * kPushMinM..kPushMaxM in a random direction and yawed up to kPushMaxYawDeg (the gyro sees the yaw,
  * the encoders see nothing). Half are pins: for kPinMinS..kPinMaxS the robot is held in place
  * (against a wall or another robot) while the wheels keep spinning at the commanded speed, so
  * odometry reports travel that never happened. Separate random stream.
  *
- * <p>Per-run constants are drawn once from SIM_SEED (default 1) so runs are repeatable.
+ * <p>Per-run constants are drawn once from SIM_SEED (default 1), and the per-step streams (gyro
+ * random walk, outlier, collision, photonlib's pixel noise and latency) are seeded from it too.
+ * Together with Robot's held and paced clock, this makes a run's sim side (truth, odometry,
+ * frames, WPILib estimate) identical for the same seed; only gtsam-node's NT batching varies.
  */
 public final class SimNoise {
     // Magnitudes (1 sigma for drawn values). Ballpark FRC swerve figures, not measurements.
@@ -68,22 +77,29 @@ public final class SimNoise {
     public final boolean cam;
     /** Real mount = configured robotToCam.plus(camError[i]), i.e. the error is in the camera frame. */
     public final Transform3d[] camError = new Transform3d[4];
+    /**
+     * Seed for photonlib's pixel noise and latency on camera i (see Vision). Drawn from their own
+     * stream, not seed + i, so cameras of neighbouring seeds don't share a stream.
+     */
+    private final long[] cameraSeeds = new long[camError.length];
     public static final double kOutlierWrongIdProb = 0.03;
     public static final double kOutlierCornerProb = 0.05;
-    public static final double kOutlierCornerMinPx = 20, kOutlierCornerMaxPx = 60;
+    /** Corner move, as a fraction of the tag's mean side length in pixels. */
+    public static final double kOutlierCornerMinFrac = 0.2, kOutlierCornerMaxFrac = 0.5;
     public final boolean outlier;
     public static final double kSlipAccel = 1.5; // m/s^2, traction limit stand-in
     public static final double kSlipSeconds = 0.15; // over-report per unit excess acceleration
     public final boolean slip;
     public static final double kCollisionMeanPeriodS = 8;
+    public static final double kCollisionMinWheelSpeed = 0.1; // m/s, fastest module
     public static final double kPushDurationS = 0.3, kPushMinM = 0.1, kPushMaxM = 0.3, kPushMaxYawDeg = 10;
     public static final double kPinMinS = 0.2, kPinMaxS = 0.5;
     public final boolean collision;
     private final Random collisionRand;
     public int pushes, pins;
-    private double eventLeftS; // > 0 while a push or pin is underway
+    private int eventStepsLeft; // > 0 while a push or pin is underway
     private boolean eventIsPin;
-    private Translation2d pushStep = Translation2d.ZERO; // per-second push velocity
+    private Translation2d pushVel = Translation2d.ZERO; // m/s
     private double pushYawRate; // rad/s
     private Translation2d lastWheelVel = Translation2d.ZERO;
     private final Random outlierRand;
@@ -118,6 +134,8 @@ public final class SimNoise {
             var rot = new Rotation3d(camRand.nextGaussian() * r, camRand.nextGaussian() * r, camRand.nextGaussian() * r);
             camError[i] = cam ? new Transform3d(tr, rot) : Transform3d.ZERO;
         }
+        var cameraSeedRand = new Random(seed + 4_000_003);
+        for (int i = 0; i < cameraSeeds.length; i++) cameraSeeds[i] = cameraSeedRand.nextLong();
         wearFraction = wear ? Double.parseDouble(System.getenv().getOrDefault("SIM_WEAR_PCT", "5")) / 100 : 0;
         wheel = all || on.contains("wheel");
         azimuth = all || on.contains("azimuth");
@@ -148,47 +166,69 @@ public final class SimNoise {
         return new SimNoise(spec, seed);
     }
 
+    /** Seed for photonlib's pixel noise and latency on camera i (SimCameraProperties.setRandomSeed). */
+    public long cameraSeed(int i) {
+        return cameraSeeds[i];
+    }
+
     /** One step of gyro angle random walk, radians. */
     public double gyroArwStep(double dt) {
         return gyro ? rand.nextGaussian() * Units.degreesToRadians(kGyroArwDegPerSqrtS) * Math.sqrt(dt) : 0;
     }
 
     /**
-     * slip and collision: where the robot really ends up this step. {@code before} is the true pose
-     * at the start of the step, {@code after} where the drive sim moved it (wheels gripping), and
-     * {@code wheelVel} the wheels' field-frame velocity.
+     * slip: where the robot really ends up this step. {@code after} is where the drive sim moved it
+     * (wheels gripping) and {@code wheelVel} the wheels' field-frame translational velocity.
      */
-    public Pose2d contact(Pose2d before, Pose2d after, Translation2d wheelVel, double dt) {
+    public Pose2d slip(Pose2d after, Translation2d wheelVel, double dt) {
         var accel = wheelVel.minus(lastWheelVel).div(dt);
         lastWheelVel = wheelVel;
-        var pose = after;
         double a = accel.getNorm();
-        if (slip && a > kSlipAccel) {
-            // The robot moves less than the wheels report, along the acceleration
-            pose = new Pose2d(pose.getTranslation().minus(accel.times(kSlipSeconds * (a - kSlipAccel) / a * dt)),
-                    pose.getRotation());
-        }
-        if (!collision) return pose;
-        if (eventLeftS <= 0 && wheelVel.getNorm() > 0.1
+        if (!slip || a <= kSlipAccel) return after;
+        // The true robot lags the wheels along the acceleration: it moves less than the encoders
+        // report when launching and more (slides on) when braking
+        return new Pose2d(
+                after.getTranslation().minus(accel.times(kSlipSeconds * (a - kSlipAccel) / a * dt)),
+                after.getRotation());
+    }
+
+    /**
+     * collision: where the robot really ends up this step. {@code before} is the true pose at the
+     * start of the step, {@code after} where the drive sim (and slip) moved it, and {@code
+     * wheelSpeed} the fastest module's wheel speed in m/s, so spinning in place counts as moving.
+     */
+    public Pose2d collide(Pose2d before, Pose2d after, double wheelSpeed, double dt) {
+        if (!collision) return after;
+        if (eventStepsLeft == 0 && wheelSpeed > kCollisionMinWheelSpeed
                 && collisionRand.nextDouble() < dt / kCollisionMeanPeriodS) {
             eventIsPin = collisionRand.nextBoolean();
             if (eventIsPin) {
-                eventLeftS = kPinMinS + collisionRand.nextDouble() * (kPinMaxS - kPinMinS);
+                double pinS = kPinMinS + collisionRand.nextDouble() * (kPinMaxS - kPinMinS);
+                eventStepsLeft = Math.max(1, (int) Math.round(pinS / dt));
                 pins++;
             } else {
                 double dir = collisionRand.nextDouble() * 2 * Math.PI;
                 double dist = kPushMinM + collisionRand.nextDouble() * (kPushMaxM - kPushMinM);
-                pushStep = new Translation2d(dist / kPushDurationS, Rotation2d.fromRadians(dir));
-                pushYawRate = Units.degreesToRadians((2 * collisionRand.nextDouble() - 1) * kPushMaxYawDeg) / kPushDurationS;
-                eventLeftS = kPushDurationS;
+                double yaw = Units.degreesToRadians((2 * collisionRand.nextDouble() - 1) * kPushMaxYawDeg);
+                // Whole steps, so the push covers exactly dist and yaw
+                eventStepsLeft = Math.max(1, (int) Math.round(kPushDurationS / dt));
+                double pushS = eventStepsLeft * dt;
+                pushVel = new Translation2d(dist / pushS, Rotation2d.fromRadians(dir));
+                pushYawRate = yaw / pushS;
                 pushes++;
             }
         }
-        if (eventLeftS <= 0) return pose;
-        eventLeftS -= dt;
+        if (eventStepsLeft == 0) return after;
+        eventStepsLeft--;
         if (eventIsPin) return before;
-        return new Pose2d(pose.getTranslation().plus(pushStep.times(dt)),
-                pose.getRotation().plus(Rotation2d.fromRadians(pushYawRate * dt)));
+        return new Pose2d(after.getTranslation().plus(pushVel.times(dt)),
+                after.getRotation().plus(Rotation2d.fromRadians(pushYawRate * dt)));
+    }
+
+    /** Forget the previous wheel velocity and any event underway, e.g. after a pose reset. */
+    public void resetContact() {
+        lastWheelVel = Translation2d.ZERO;
+        eventStepsLeft = 0;
     }
 
     /**
@@ -207,13 +247,51 @@ public final class SimNoise {
         }
         if (outlierRand.nextDouble() < kOutlierCornerProb) {
             int i = outlierRand.nextInt(4);
-            double a = outlierRand.nextDouble() * 2 * Math.PI;
-            double r = kOutlierCornerMinPx + outlierRand.nextDouble() * (kOutlierCornerMaxPx - kOutlierCornerMinPx);
-            corners[2 * i] += r * Math.cos(a);
-            corners[2 * i + 1] += r * Math.sin(a);
-            outlierCorners++;
+            double side = 0;
+            for (int k = 0; k < 4; k++) {
+                int n = (k + 1) % 4;
+                side += Math.hypot(corners[2 * n] - corners[2 * k], corners[2 * n + 1] - corners[2 * k + 1]) / 4;
+            }
+            int winding = (int) Math.signum(signedArea(corners));
+            double x = corners[2 * i], y = corners[2 * i + 1];
+            // Redraw until the quad stays convex with its winding; give up (leave it clean) after
+            // a few tries, which only a degenerate quad needs
+            for (int tries = 0; tries < 20; tries++) {
+                double a = outlierRand.nextDouble() * 2 * Math.PI;
+                double r = side * (kOutlierCornerMinFrac
+                        + outlierRand.nextDouble() * (kOutlierCornerMaxFrac - kOutlierCornerMinFrac));
+                corners[2 * i] = x + r * Math.cos(a);
+                corners[2 * i + 1] = y + r * Math.sin(a);
+                if (winding != 0 && isConvex(corners, winding)) {
+                    outlierCorners++;
+                    return id;
+                }
+            }
+            corners[2 * i] = x;
+            corners[2 * i + 1] = y;
         }
         return id;
+    }
+
+    /** Shoelace area of the quad [x0 y0 .. x3 y3], positive when counter-clockwise in x-right y-up. */
+    static double signedArea(double[] c) {
+        double a = 0;
+        for (int k = 0; k < 4; k++) {
+            int n = (k + 1) % 4;
+            a += c[2 * k] * c[2 * n + 1] - c[2 * n] * c[2 * k + 1];
+        }
+        return a / 2;
+    }
+
+    /** Every turn of the quad has the sign {@code winding}: convex, not self-intersecting, same winding. */
+    static boolean isConvex(double[] c, int winding) {
+        for (int k = 0; k < 4; k++) {
+            int n = (k + 1) % 4, m = (k + 2) % 4;
+            double cross = (c[2 * n] - c[2 * k]) * (c[2 * m + 1] - c[2 * n + 1])
+                    - (c[2 * n + 1] - c[2 * k + 1]) * (c[2 * m] - c[2 * n]);
+            if (Math.signum(cross) != winding) return false;
+        }
+        return true;
     }
 
     @Override
