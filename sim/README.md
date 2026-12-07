@@ -23,18 +23,24 @@ SIM_VISION=limited ./run_matrix.sh logs/limited # one camera, 20 ft, hub tags on
 ```
 Each run starts its own node on its own NT port (`GTSAM_NT_PORT`): run `i` of the sweep uses
 `PORT_BASE + 2i` (`PORT_BASE` defaults to 20000). Sweeps running at the same time need
-non-overlapping ranges; the runner refuses to start if any of its ports is already listening.
+non-overlapping ranges. The runner refuses to start if any of its ports is already listening, and
+each run checks its port again just before it starts its node, failing that run if the port has
+been taken since (two sweeps that start at the same moment can still both get past a check).
 Results go to `OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The
 runner refuses an `OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run
 failed, has estimates that don't line up with truth (`unmatched` column) or has no gtsam estimates.
-SIGINT or SIGTERM to the runner stops the sweep and every node and sim it started.
+SIGINT or SIGTERM to the runner stops the sweep and every node and sim it started (exit 130 or
+143). From a wrapper that starts the runner as a background job of a non-interactive shell, send
+SIGTERM: SIGINT is ignored there, and bash can't trap it.
 
-Runs are repeatable per seed on the sim side: the sim clock is held until the node connects and is
-always paced (`SIM_SPEED`, default 1), and photonlib's camera noise is seeded from `SIM_SEED`. The
-truth, odometry and WPILib estimate are identical sample for sample. gtsam's still varies a
-little, because the node batches whatever NT updates have arrived into each ISAM2 update, which
-depends on wall-clock timing: at `SIM_SPEED=1` its RMS and max error repeat to 0.01 cm, at
-`SIM_SPEED=2` RMS can move by ~0.1 cm on the hardest runs.
+Runs are repeatable per seed on the sim side, at any `SIM_SPEED`: the sim clock is held until the
+node connects and is always paced (`SIM_SPEED`, default 1), every phase lasts a fixed sim time,
+and photonlib's camera noise is seeded from `SIM_SEED`. The truth, odometry and WPILib estimate are
+identical sample for sample. gtsam's still varies a little, because the node batches whatever NT
+updates have arrived into each ISAM2 update, which depends on wall-clock timing: at `SIM_SPEED=1`
+its RMS and max error repeat to 0.01 cm; at `SIM_SPEED=2` RMS can move by ~0.1 cm on the hardest
+runs and its sample count by a few (e.g. 1596 vs 1600), and speed 1 and speed 2 runs differ by
+about as much.
 
 ## Replay a run against another machine (`nt-replay`)
 `nt-replay` (built with the node, `build/bin/nt-replay`) plays a sim wpilog's node inputs back

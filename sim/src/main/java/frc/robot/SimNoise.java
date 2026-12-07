@@ -71,6 +71,11 @@ public final class SimNoise {
     public final boolean cam;
     /** Real mount = configured robotToCam.plus(camError[i]), i.e. the error is in the camera frame. */
     public final Transform3d[] camError = new Transform3d[4];
+    /**
+     * Seed for photonlib's pixel noise and latency on camera i (see Vision). Drawn from their own
+     * stream, not seed + i, so cameras of neighbouring seeds don't share a stream.
+     */
+    private final long[] cameraSeeds = new long[camError.length];
     public static final double kOutlierWrongIdProb = 0.03;
     public static final double kOutlierCornerProb = 0.05;
     public static final double kOutlierCornerMinPx = 20, kOutlierCornerMaxPx = 60;
@@ -99,11 +104,8 @@ public final class SimNoise {
     public final double[] azimuthOffsetRad = new double[4];
 
     private final Random rand;
-    /** SIM_SEED; also seeds photonlib's per-camera pixel noise and latency (see Vision). */
-    public final long seed;
 
     public SimNoise(String spec, long seed) {
-        this.seed = seed;
         Set<String> on =
                 Arrays.stream(spec.split(",")).map(String::trim).collect(Collectors.toSet());
         boolean all = on.contains("all");
@@ -124,6 +126,8 @@ public final class SimNoise {
             var rot = new Rotation3d(camRand.nextGaussian() * r, camRand.nextGaussian() * r, camRand.nextGaussian() * r);
             camError[i] = cam ? new Transform3d(tr, rot) : Transform3d.ZERO;
         }
+        var cameraSeedRand = new Random(seed + 4_000_003);
+        for (int i = 0; i < cameraSeeds.length; i++) cameraSeeds[i] = cameraSeedRand.nextLong();
         wearFraction = wear ? Double.parseDouble(System.getenv().getOrDefault("SIM_WEAR_PCT", "5")) / 100 : 0;
         wheel = all || on.contains("wheel");
         azimuth = all || on.contains("azimuth");
@@ -152,6 +156,11 @@ public final class SimNoise {
         String spec = System.getenv().getOrDefault("SIM_NOISE", "none");
         long seed = Long.parseLong(System.getenv().getOrDefault("SIM_SEED", "1"));
         return new SimNoise(spec, seed);
+    }
+
+    /** Seed for photonlib's pixel noise and latency on camera i (SimCameraProperties.setRandomSeed). */
+    public long cameraSeed(int i) {
+        return cameraSeeds[i];
     }
 
     /** One step of gyro angle random walk, radians. */

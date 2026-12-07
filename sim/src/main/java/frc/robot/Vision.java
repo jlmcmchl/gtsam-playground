@@ -110,7 +110,8 @@ public class Vision {
             var cam = new Cam(c.name(), c.robotToCam());
             // Frames are rendered from where the camera really is (configured mount plus SimNoise
             // camera error); the estimators keep the configured mount
-            var trueRobotToCam = c.robotToCam().plus(noise.camError[cams.size()]);
+            int i = cams.size();
+            var trueRobotToCam = c.robotToCam().plus(noise.camError[i]);
             cams.add(cam);
             var prop = new SimCameraProperties();
             prop.setCalibration(kResWidth, kResHeight, kIntrinsics, kDistortion);
@@ -119,7 +120,7 @@ public class Vision {
             prop.setAvgLatencyMs(50);
             prop.setLatencyStdDevMs(15);
             // photonlib draws pixel noise and latency from an unseeded Random otherwise
-            prop.setRandomSeed(noise.seed + 3_000_003 + cams.size());
+            prop.setRandomSeed(noise.cameraSeed(i));
             var sim = new PhotonCameraSim(cam.camera, prop);
             sim.enableRawStream(false);
             sim.enableProcessedStream(false);

@@ -30,6 +30,14 @@ public class Robot extends TimedRobot {
         DONE
     }
 
+    private static final double kNodeConnectTimeoutS = 60;
+    /**
+     * Sim time between sending the layout and the prior. The node applies the layout (which
+     * invalidates any prior) on its 1 s wall-clock poll while not ready, so the clock runs at most
+     * 1x during this wait: it's also at least this much wall time at any SIM_SPEED.
+     */
+    private static final double kLayoutSettleS = 1.5;
+
     private final Scenario scenario = Scenario.fromEnv();
     private final SimNoise noise = SimNoise.fromEnv();
     private SwerveDrive drivetrain;
@@ -41,7 +49,6 @@ public class Robot extends TimedRobot {
     private Thread clockThread;
     /** Set by the clock thread if the node didn't connect within kNodeConnectTimeoutS of wall time. */
     private volatile boolean nodeConnectTimedOut = false;
-    private static final double kNodeConnectTimeoutS = 60;
     private final double speed = Double.parseDouble(System.getenv().getOrDefault("SIM_SPEED", "1"));
 
     // Freeze the sim clock before anything reads it: class init runs after HAL init but before
@@ -88,7 +95,8 @@ public class Robot extends TimedRobot {
      * make tick timing depend on the machine). stepTiming waits for the robot loop to finish its
      * iteration before advancing, so robot code never falls behind sim time; if the loop is slower
      * than the target pace, the sim just runs slower. The clock stays frozen until gtsam-node
-     * connects, so its startup time doesn't shift the run.
+     * connects, so its startup time doesn't shift the run, and runs at most 1x while the node
+     * applies the layout (SEND_PRIOR), so every phase lasts the same sim time at any SIM_SPEED.
      */
     private void startPacedClock() {
         clockThread =
@@ -106,15 +114,18 @@ public class Robot extends TimedRobot {
                                     return;
                                 }
                             }
-                            long start = System.nanoTime();
-                            for (long k = 1; ; k++) {
+                            long next = System.nanoTime();
+                            while (true) {
                                 SimHooks.stepTiming(DEFAULT_PERIOD);
-                                if (phase == Phase.DONE) {
+                                Phase p = phase;
+                                if (p == Phase.DONE) {
                                     // Hand the clock back so the robot loop can exit cleanly
                                     SimHooks.resumeTiming();
                                     return;
                                 }
-                                long sleepNs = start + (long) (k * DEFAULT_PERIOD / speed * 1e9) - System.nanoTime();
+                                double pace = p == Phase.SEND_PRIOR ? Math.min(speed, 1) : speed;
+                                next += (long) (DEFAULT_PERIOD / pace * 1e9);
+                                long sleepNs = next - System.nanoTime();
                                 if (sleepNs > 0) {
                                     try {
                                         Thread.sleep(sleepNs / 1_000_000, (int) (sleepNs % 1_000_000));
@@ -166,9 +177,10 @@ public class Robot extends TimedRobot {
                 }
             }
             case SEND_PRIOR -> {
-                // Give the node time to apply the layout, which invalidates any prior. The node
-                // polls every 1 s of wall time while not ready, so wait 1.5 s of wall time.
-                if (phaseTimer.hasElapsed(1.5 * speed)) {
+                // Give the node time to apply the layout, which invalidates any prior. A fixed sim
+                // time, so RUN starts at the same sim time (frame schedule, noise streams) at any
+                // SIM_SPEED; the clock thread makes it at least as much wall time.
+                if (phaseTimer.hasElapsed(kLayoutSettleS)) {
                     long t = GtsamInterface.now();
                     gtsam.sendPrior(drivetrain.getSimPose(), t);
                     drivetrain.getOdomTwist(); // discard motion before the prior
