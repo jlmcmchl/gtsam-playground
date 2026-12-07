@@ -256,6 +256,128 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
             0.01);
 }
 
+// Worn wheels: odometry reports 1/0.95 of the real travel. Driving at tag 10
+// with a frame every 100 ms, the localizer should learn the 0.95 scale and
+// stay on truth instead of being dragged 5% ahead between frames.
+TEST(LocalizerTest, LearnsOdometryScale) {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  auto pixelNoise = noiseModel::Isotropic::Sigma(2, 1.0);
+
+  Vector6 priorSigma;
+  priorSigma << Vector3::Constant(0.1), Vector3::Constant(0.1);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.001), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  // 1 m/s forward toward tag 10 (2025 red reef, faces -x)
+  const Pose3 start{Rot3(), Point3{6, 4.0, 0}};
+  auto truth = [&](uint64_t t) {
+    return start.compose(Pose3{Rot3(), Point3{t * 1e-6, 0, 0}});
+  };
+  const Pose3 reportedStep{Rot3(), Point3{0.02 / 0.95, 0, 0}};
+
+  Localizer localizer;
+  localizer.Reset(start, noiseModel::Diagonal::Sigmas(priorSigma), 1);
+  for (uint64_t t = 20'000; t <= 3'000'000; t += 20'000) {
+    localizer.AddOdometry({t, reportedStep, odomNoise});
+    if (t % 100'000 == 0) {
+      PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
+      std::vector<Point2> corners;
+      // copy: .value() on the temporary optional dangles in a range-for before
+      // C++23 (gcc 14 frees it before the loop body runs)
+      const auto worldPcorners = TagModel::WorldToCorners(10).value();
+      for (const Point3 &c : worldPcorners)
+        corners.push_back(camera.project(c));
+      ASSERT_TRUE(localizer.AddTagObservation(
+          {t - 10'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+    }
+    localizer.Optimize();
+  }
+
+  EXPECT_NEAR(localizer.GetLatestOdomScale(), 0.95, 0.005);
+  EXPECT_LT((localizer.GetLatestWorldToBody().translation() -
+             truth(3'000'000).translation())
+                .norm(),
+            0.005);
+
+  // Wheel wear survives a pose reset: re-anchor on truth, then drive 0.5 s
+  // blind. With the scale back at 1 the pose would run ~2.6 cm ahead.
+  localizer.Reset(truth(3'000'000), noiseModel::Diagonal::Sigmas(priorSigma),
+                  3'000'001);
+  for (uint64_t t = 3'020'000; t <= 3'500'000; t += 20'000) {
+    localizer.AddOdometry({t, reportedStep, odomNoise});
+    localizer.Optimize();
+  }
+  EXPECT_NEAR(localizer.GetLatestOdomScale(), 0.95, 0.005);
+  EXPECT_LT((localizer.GetLatestWorldToBody().translation() -
+             truth(3'500'000).translation())
+                .norm(),
+            0.005);
+}
+
+// A reset after a diverged solve must not carry a nonsense scale over.
+TEST(LocalizerTest, ResetDropsImplausibleScale) {
+  struct Probe : Localizer {
+    void SetScale(double s) { scale_latest = s; }
+  };
+  Probe localizer;
+  for (double bad : {0.2, 5.0, std::nan("")}) {
+    localizer.SetScale(bad);
+    localizer.Reset(Pose3(), noiseModel::Isotropic::Sigma(6, 0.1), 1);
+    EXPECT_EQ(localizer.GetLatestOdomScale(), 1.0) << bad;
+  }
+}
+
+// The scale key joins ~50 states. Once the smoother starts marginalizing, an
+// update must still only re-eliminate the top of the Bayes tree, not the
+// whole 5 s window (that made #19's loop ~7x slower). Frames arrive 70 ms
+// late, as on a robot: they hit states a few steps back, which is what let
+// COLAMD put an old state above newer ones (big re-eliminations when it
+// expired) with newestKeysLast.
+TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
+  struct Probe : Localizer {
+    size_t Reeliminated() const {
+      return smootherISAM2.getISAM2Result().variablesReeliminated;
+    }
+  };
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.001), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+  // back and forth in front of tag 10
+  auto truth = [](uint64_t t) {
+    return Pose3(Rot3(), Point3{6 + std::sin(0.5 * t * 1e-6), 4, 0});
+  };
+  const auto worldPcorners = TagModel::WorldToCorners(10).value();
+  constexpr uint64_t kLatencyUs = 70'000;
+
+  Probe localizer;
+  localizer.Reset(truth(0), noiseModel::Isotropic::Sigma(6, 0.1), 1);
+  size_t worst = 0;
+  for (uint64_t t = 20'000; t <= 12'000'000; t += 20'000) {
+    localizer.AddOdometry({t, truth(t - 20'000).between(truth(t)), odomNoise});
+    // a frame every 60 ms, taken kLatencyUs before it arrives
+    if (t % 60'000 == 0 && t > kLatencyUs) {
+      const uint64_t shot = t - kLatencyUs;
+      PinholeCamera<Cal3_S2> camera(truth(shot).compose(bodyPcamera), K);
+      std::vector<Point2> corners;
+      for (const Point3 &c : worldPcorners)
+        corners.push_back(camera.project(c));
+      localizer.AddTagObservation({shot, 10, corners, Cal3_S2_(K), bodyPcamera,
+                                   noiseModel::Isotropic::Sigma(2, 1.0)});
+    }
+    localizer.Optimize();
+    // past the 5 s lag the window holds ~255 variables
+    if (t > 6'000'000)
+      worst = std::max(worst, localizer.Reeliminated());
+  }
+  EXPECT_LT(worst, 20u);
+}
+
 // A detection can only come from a tag in front of the camera. If the tag's
 // predicted position is behind it, the ID or robotTcam is wrong (or the
 // estimate is far off): the projection mirrors through the camera center and
