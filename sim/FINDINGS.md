@@ -175,4 +175,5 @@ Not shown: other gap lengths (drift scales with gap length), one camera out inst
 | camera mount error is a fixed bias, 1-2 cm and ~0.7 deg | `cam` source | extrinsic estimation (#23, open) |
 | Cauchy kernel slows correction of drifted odometry | fig-8 wear +0.2-0.4 cm (inside run-to-run spread), limited +1.3 cm RMS | learning the bias shrinks the disagreement |
 | sim isn't deterministic per seed, so single sweeps can't separate ~1 cm effects, and maxima don't reproduce | blackout repeats above; #41 | #60 (open) |
+| not modelled: frame drops, ghost tags (slip and collisions now are, #20; not swept here) | | |
 | outlier rates and noise magnitudes are guesses, not from real PhotonVision / robot logs | | fit sources to real wpilogs |
