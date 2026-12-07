@@ -125,7 +125,9 @@ def blackout_metrics(est, truth, windows):
         hdg_grow.append(abs(_wrap(e1[2] - e0[2])))
         end_err.append(math.hypot(e1[0], e1[1]))
         settled.append(math.hypot(after[-1][0], after[-1][1]))
-        overshoot.append(max(0.0, max(math.hypot(e[0], e[1]) for e in after) - end_err[-1]))
+        overshoot.append(
+            max(0.0, max(math.hypot(e[0], e[1]) for e in after) - end_err[-1])
+        )
         seq = [e1, *after]
         jump.append(
             max(
@@ -218,7 +220,9 @@ def _check():
     # Reacquisition that swings the error from 10 cm through -15 cm before settling to 0
     est[2_100_000] = (-0.15, 0.0, 0.0)
     b = blackout_metrics(est, truth, [(1_000_000, 2_000_000)])
-    assert abs(b["overshoot_max_cm"] - 6.0) < 1e-9 and abs(b["jump_max_cm"] - 25.0) < 1e-9, b
+    assert (
+        abs(b["overshoot_max_cm"] - 6.0) < 1e-9 and abs(b["jump_max_cm"] - 25.0) < 1e-9
+    ), b
 
     # A constant 20 cm / 5 deg offset that doesn't change in the blackout: no drift, 20 cm at the end
     est = {t: (0.2, 0.0, math.radians(5)) for t in truth}
@@ -237,7 +241,14 @@ def _check():
     assert abs(b["hdg_grow_max_deg"] - 2.0) < 1e-9, b
 
     # /sim/blackout with repeated values parses to the same windows as on-change logging
-    rows = [(0.5, False), (1.0, True), (1.02, True), (2.0, False), (2.02, False), (3.0, True)]
+    rows = [
+        (0.5, False),
+        (1.0, True),
+        (1.02, True),
+        (2.0, False),
+        (2.02, False),
+        (3.0, True),
+    ]
     out = "\n".join(json.dumps({"name": BLACKOUT, "t": t, "value": v}) for t, v in rows)
     real_run = subprocess.run
     subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out)
