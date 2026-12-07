@@ -37,9 +37,13 @@ constexpr int NUM_CORNERS = 4;
 constexpr double kSmootherLagUs = 5e6;
 
 Localizer::Localizer() {
-  ISAM2Params parameters;
-  parameters.findUnusedFactorSlots = true;
-  parameters.print();
+  IncrementalFixedLagSmootherParams parameters;
+  parameters.isam2.findUnusedFactorSlots = true;
+  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
+  parameters.newestKeysLast = false;
+  parameters.isam2.print();
 
   smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
 }
@@ -51,8 +55,10 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
+  // smootherParams(), not params(): params() is only the iSAM2 part and would
+  // silently restore newestKeysLast = true.
   smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.params());
+                                              smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();

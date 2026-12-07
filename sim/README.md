@@ -25,3 +25,20 @@ Each run starts its own node on its own NT port (`GTSAM_NT_PORT`). Results go to
 `OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The runner refuses an
 `OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run failed or has
 estimates that don't line up with truth (`unmatched` column).
+
+## Replay a run against another machine (`nt-replay`)
+`nt-replay` (built with the node, `build/bin/nt-replay`) plays a sim wpilog's node inputs back
+over NT in real time, as the NT server, so a node on any machine (e.g. the coprocessor) sees the
+same inputs with the same timing. It records everything under the root table, node outputs
+included, to a new wpilog.
+```sh
+build/bin/nt-replay logs/run.wpilog --port 5810 --out out/run.wpilog   # [--root /gtsam_meme] [--speed 1] [--start-delay 1]
+GTSAM_NT_PORT=5810 build/bin/gtsam-node cfg.json   # cfg "ntServerURI": the replaying machine
+```
+It waits for the first client, then sends every `<root>/**/input/*` value at its original arrival
+time, stamped with its original timestamp (both shifted to now), one NT flush per sim tick.
+Odometry, the prior and the layout arrived when stamped. A camera frame is stamped with its
+capture time but reached the node in the first robot tick after photon published its result,
+right after that tick's odometry, so its arrival is the first `odom_twist` after the matching
+`/photonvision/<cam>/rawBytes` record (matched on the capture time in its metadata). Frames with
+no photon result to match are sent 80 ms after capture.
