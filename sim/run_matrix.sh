@@ -58,6 +58,9 @@ export -f run_one
 
 i=0
 for seed in $SEEDS; do for s in $SCENARIOS; do for n in $NOISES; do
+  # slip needs translational acceleration and collisions need moving wheels, so these would
+  # repeat none
+  case "$s:$n" in SPIN:slip | STATIONARY:slip | STATIONARY:collision) continue ;; esac
   echo "$i $s $n $seed"; i=$((i + 1))
 done; done; done | xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _ | tee "$OUT/runs.txt"
 status=$?
