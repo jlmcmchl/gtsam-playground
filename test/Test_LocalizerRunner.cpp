@@ -28,6 +28,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <string>
+
 #include <wpi/math/geometry/struct/Pose3dStruct.hpp>
 #include <wpi/math/geometry/struct/Transform3dStruct.hpp>
 #include <wpi/math/geometry/struct/Twist3dStruct.hpp>
@@ -245,4 +248,43 @@ TEST(LocalizerRunnerTest, PublishesThrottledTrajectory) {
   ASSERT_EQ(traj.size(), 22u);
   EXPECT_NEAR(traj.front().X().value(), 0.0, 1e-3);
   EXPECT_NEAR(traj.back().X().value(), 0.21, 1e-3);
+}
+
+// config.planarPrior reaches the localizer: odometry that climbs 1 cm per step
+// with no vision moves the published z only when the prior is off.
+TEST(LocalizerRunnerTest, PlanarPriorFollowsConfig) {
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  for (const bool planarPrior : {true, false}) {
+    const std::string root =
+        std::string("/runner_planar_") + (planarPrior ? "on" : "off");
+    LocalizerConfig config;
+    config.rootTableName = root;
+    config.rotNoise = {0.01, 0.01, 0.01};
+    config.transNoise = {0.01, 0.01, 0.01};
+    config.planarPrior = planarPrior;
+    LocalizerRunner runner(config);
+
+    auto poseSub =
+        inst.GetStructTopic<wpi::math::Pose3d>(root + "/output/optimized_pose")
+            .Subscribe({});
+    auto prior = inst.GetStructTopic<wpi::math::Pose3d>(
+                         root + "/input/pose_initial_guess")
+                     .Publish();
+    auto odom =
+        inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+            .Publish({.keepDuplicates = true});
+
+    prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
+    // 50 steps of 2 cm forward and 1 cm up
+    for (int64_t t = 1'020'000'000; t <= 2'000'000'000; t += 20'000'000) {
+      odom.Set(wpi::math::Twist3d{0.02_m, 0_m, 0.01_m, 0_rad, 0_rad, 0_rad}, t);
+      ASSERT_TRUE(runner.Update());
+    }
+
+    const double z = poseSub.Get().Z().value();
+    if (planarPrior)
+      EXPECT_LT(std::abs(z), 0.1) << z;
+    else
+      EXPECT_NEAR(z, 0.5, 0.05) << z;
+  }
 }
