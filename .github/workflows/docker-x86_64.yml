@@ -14,16 +14,28 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: Build in x86_64 container (cross-compile to arm64)
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
+      - uses: docker/setup-buildx-action@v3
+
+      # The OpenCV-from-source layer comes before the build script COPY, so it
+      # is reused from the GHA cache unless the Dockerfile's apt/OpenCV steps change.
       - name: Build Docker image
-        run: docker build -f docker/Dockerfile.x86_64 -t gtsam-playground:x86_64 .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.x86_64
+          tags: gtsam-playground:x86_64
+          load: true
+          cache-from: type=gha,scope=docker-x86_64
+          cache-to: type=gha,mode=max,scope=docker-x86_64
 
       - name: Build gtsam-playground (cross-compile)
         run: |

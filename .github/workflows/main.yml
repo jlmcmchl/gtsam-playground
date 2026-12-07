@@ -13,6 +13,25 @@ env:
   BUILD_TYPE: Release
 
 jobs:
+  wpiformat:
+    runs-on: ubuntu-24.04
+    name: "wpiformat"
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install wpiformat
+      run: pip install wpiformat==2026.76
+    - name: Run wpiformat
+      # wpiformat exits 1 on cpplint/ruff lint hints, so gate on the diff instead
+      run: wpiformat -f . || true
+    - name: Check for formatting changes
+      run: git --no-pager diff --exit-code HEAD
+
   build-host:
     strategy:
       fail-fast: false
@@ -31,6 +50,7 @@ jobs:
     # host's path, not the mounted checkout.
     container: debian:trixie
     name: "gtsam-meme - Build - ${{ matrix.arch-name }}"
+    timeout-minutes: 90
 
     steps:
     - name: Install deps
@@ -50,30 +70,50 @@ jobs:
         git fetch --tags --force
     - run: git describe --tags --always
 
+    # FetchContent sources (allwpilib, GTSAM, Eigen, googletest) live outside
+    # the build dir so they can be cached; the *-build dirs are not cached.
+    - name: Cache FetchContent sources
+      uses: actions/cache@v4
+      with:
+        path: |
+          build-deps
+          !build-deps/*-build
+        key: fetchcontent-${{ matrix.arch-name }}-${{ hashFiles('CMakeLists.txt') }}
+
     - name: Configure CMake
       # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
       # See https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html?highlight=cmake_build_type
-      run: cmake -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=${{ matrix.arch-name }}
+      run: cmake -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=${{ matrix.arch-name }} -DFETCHCONTENT_BASE_DIR="$PWD/build-deps"
 
     - name: Build shared gtsam-node
       # Build your program with the given configuration
-      run: cmake --build build --config ${{env.BUILD_TYPE}} ${{ (startsWith(matrix.arch-name, 'windowx86-64') && '--config Release') || '' }}
+      run: cmake --build build --config ${{env.BUILD_TYPE}}
 
     - name: Run unit tests
       # tests read test/resources by relative path, so run from the repo root
       run: ./build/bin/localizer_test
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v4
       with:
         name: gtsam-meme-${{ matrix.arch-name }}
         path: |
           build/bin/*
           build/lib/*
 
+    - name: Package release archive
+      # only the shipped binary (install(TARGETS gtsam-node)), not tests or gtest libs
+      run: tar -czf gtsam-node-${{ matrix.arch-name }}.tar.gz -C build/bin gtsam-node
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-${{ matrix.arch-name }}
+        path: gtsam-node-${{ matrix.arch-name }}.tar.gz
+
   build-windows:
     runs-on: windows-latest
 
     name: "gtsam-meme - Build - Windows"
+    timeout-minutes: 90
 
     env:
       BUILD_TYPE: "Release"
@@ -82,10 +122,7 @@ jobs:
     # Borrowed from https://github.com/wpilibsuite/allwpilib/blob/main/.github/workflows/cmake.yml
     - uses: ilammy/msvc-dev-cmd@v1
 
-    - name: Run sccache-cache
-      uses: mozilla-actions/sccache-action@v0.0.3
-
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
       with:
         submodules: 'true'
         fetch-depth: 0
@@ -101,10 +138,16 @@ jobs:
         $bin = (Resolve-Path C:\tools\opencv\build\x64\vc*\bin | Select-Object -Last 1).Path
         echo $bin >> $env:GITHUB_PATH
 
+    - name: Cache FetchContent sources
+      uses: actions/cache@v4
+      with:
+        path: |
+          build-deps
+          !build-deps/*-build
+        key: fetchcontent-windowsx86-64-${{ hashFiles('CMakeLists.txt') }}
+
     - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -DOpenCV_DIR=C:/tools/opencv/build -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-      env:
-        SCCACHE_GHA_ENABLED: "true"
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_ARCH=windowsx86-64 -DOpenCV_DIR=C:/tools/opencv/build -DFETCHCONTENT_BASE_DIR=${{github.workspace}}/build-deps
 
     - name: Build shared gtsam-node
       # Build your program with the given configuration
@@ -113,22 +156,37 @@ jobs:
     - name: Run unit tests
       run: ./build/bin/${{env.BUILD_TYPE}}/localizer_test.exe
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v4
       with:
         name: gtsam-meme-windowsx64
         path: |
           ${{ github.workspace }}/build/bin/*
           ${{ github.workspace }}/build/lib/*
 
+    - name: Package release archive
+      # only the shipped binary, not tests or gtest libs
+      run: Compress-Archive -Path ./build/bin/${{env.BUILD_TYPE}}/gtsam-node.exe -DestinationPath gtsam-node-windowsx86-64.zip
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-windowsx86-64
+        path: gtsam-node-windowsx86-64.zip
+
   release:
     needs: [build-host, build-windows]
-    runs-on: ubuntu-22.04
+    # Only publish from main and version tags; other-stuff/PR builds stop at the artifacts
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      # Download literally every single artifact. This also downloads client and docs,
-      # but the filtering below won't pick these up (I hope)
+      # Only the per-platform release archives (uniquely named), flattened into release/
       - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
 
-      - run: find
+      - run: ls -l release
 
       # Push to dev release on pushes to master
       - uses: pyTooling/Actions/releaser@r0
@@ -137,14 +195,14 @@ jobs:
           tag: 'Dev'
           rm: true
           files: |
-            **/*
+            release/*
         if: github.event_name == 'push'
 
       # Push to actual release, if tagged
       - uses: softprops/action-gh-release@v1
         with:
           files: |
-            **/*
+            release/*
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
