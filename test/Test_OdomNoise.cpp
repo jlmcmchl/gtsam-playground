@@ -195,18 +195,3 @@ TEST(OdomNoiseTest, ConfigRejectsBadCoefficients) {
         << bad;
   }
 }
-
-// "planarPrior" is optional, defaults to on, and must be a boolean
-TEST(ConfigTest, ParsesPlanarPrior) {
-  EXPECT_TRUE(ParseConfig("test/resources/good_config.json").planarPrior);
-  EXPECT_TRUE(
-      ParseConfig(ConfigWith("planar_on.json", R"(, "planarPrior": true)"))
-          .planarPrior);
-  EXPECT_FALSE(
-      ParseConfig(ConfigWith("planar_off.json", R"(, "planarPrior": false)"))
-          .planarPrior);
-  for (const char *bad : {R"(, "planarPrior": 0)", R"(, "planarPrior": "no")"})
-    EXPECT_THROW(ParseConfig(ConfigWith("planar_bad.json", bad)),
-                 std::runtime_error)
-        << bad;
-}

@@ -59,14 +59,11 @@ private:
   gtsam::Pose3 lastGoodPose;
 
 public:
-  // localizer: injected by tests; by default one built from config
-  explicit LocalizerRunner(LocalizerConfig config,
-                           std::shared_ptr<Localizer> localizer = nullptr)
-      : localizer(localizer ? localizer
-                            : std::make_shared<Localizer>(config.planarPrior)),
-        odomListener{config},
-        dataPublisher(config.rootTableName, this->localizer),
-        configListener(config) {
+  explicit LocalizerRunner(
+      LocalizerConfig config,
+      std::shared_ptr<Localizer> localizer = std::make_shared<Localizer>())
+      : localizer(localizer), odomListener{config},
+        dataPublisher(config.rootTableName, localizer), configListener(config) {
     cameraListeners.reserve(config.cameras.size());
     for (const CameraConfig &camCfg : config.cameras) {
       cameraListeners.emplace_back(config.rootTableName, camCfg);

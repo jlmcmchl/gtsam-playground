@@ -44,10 +44,9 @@ template <typename Range> static std::string Join(const Range &range) {
 void LocalizerConfig::print(std::string_view prefix) {
   std::println(
       "{} root={}, rot={}, trans={}, rotPerSqrtRad={}, transPerSqrtM={}, "
-      "planarPrior={}, cameras=[{}]",
+      "cameras=[{}]",
       prefix, rootTableName, Join(rotNoise), Join(transNoise),
-      Join(rotNoisePerSqrtRadian), Join(transNoisePerSqrtMeter), planarPrior,
-      Join(cameras));
+      Join(rotNoisePerSqrtRadian), Join(transNoisePerSqrtMeter), Join(cameras));
 }
 
 // Optional [x y z] array of non-negative coefficients; absent leaves zeros.
@@ -97,13 +96,6 @@ LocalizerConfig ParseConfig(std::string_view path) {
                       config.rotNoisePerSqrtRadian);
   ParseOptionalCoeffs(json, "transNoisePerSqrtMeter",
                       config.transNoisePerSqrtMeter);
-  if (json.contains("planarPrior")) {
-    const auto &v = json.at("planarPrior");
-    if (!v.is_bool()) {
-      throw std::runtime_error("Config: planarPrior must be true or false");
-    }
-    config.planarPrior = v.get_bool();
-  }
   return config;
 }
 
