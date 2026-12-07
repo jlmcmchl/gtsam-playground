@@ -31,6 +31,19 @@ cmake --build build --target gtsam-node localizer_test
 ./build/bin/localizer_test
 ```
 
+### Dependency cache
+
+Eigen, GTSAM, WPILib and googletest take nearly all of the build time. By default (not on
+Windows or in CI) the first configure builds them once and installs them into
+`~/.cache/gtsam-deps/<arch>-<key>`. After that, every checkout, worktree and branch with the
+same dependency setup reuses them, for x86 and arm64 alike, and builds only this repo's code.
+The key covers `cmake/deps.cmake` (pins and build options), the compiler, the toolchain file
+and the build type, so changing any of them builds a new copy alongside the old one.
+
+- `CMAKE_BUILD_PARALLEL_LEVEL=N` limits the jobs for that one-time build.
+- `-DGTSAM_DEPS_CACHE=OFF` builds them in-tree with FetchContent instead, as CI does.
+- `-DGTSAM_DEPS_CACHE_DIR=...` moves the cache. Delete a directory in it to rebuild that copy.
+
 ## Cross Compiling
 We need to cross-compile opencv into a prefix, then we can build the project.
 ```bash
