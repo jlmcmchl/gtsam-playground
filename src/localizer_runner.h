@@ -60,8 +60,9 @@ private:
 
 public:
   explicit LocalizerRunner(LocalizerConfig config)
-      : localizer(std::make_shared<Localizer>()), odomListener{config},
-        dataPublisher(config.rootTableName, localizer), configListener(config) {
+      : localizer(std::make_shared<Localizer>(config.planarPrior)),
+        odomListener{config}, dataPublisher(config.rootTableName, localizer),
+        configListener(config) {
     cameraListeners.reserve(config.cameras.size());
     for (const CameraConfig &camCfg : config.cameras) {
       cameraListeners.emplace_back(config.rootTableName, camCfg);

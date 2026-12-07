@@ -24,7 +24,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <optional>
+#include <print>
 #include <string>
 #include <tuple>
 
@@ -371,6 +373,91 @@ TEST(LocalizerTest, ChangingRobotTcamDoesNotRestartChainEveryFrame) {
   EXPECT_LE(localizer.MountKeys(), 20);
   const Pose3 est = localizer.GetLatestWorldToBody();
   EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
+}
+
+// Odometry that reports a climb (1 cm and 0.5 deg of pitch per step, e.g. a
+// tilted gyro) with no vision. Without the planar prior z ends 1 m off and
+// roll/pitch 29/40 deg after 100 steps; the prior holds them to 4 cm and
+// 2.3 deg while yaw still follows odometry. Config can turn it off.
+static Pose3 ClimbWithoutVision(bool planarPrior) {
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.005), Vector3::Constant(0.01);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+  const Pose3 step{Rot3::Rz(0.01) * Rot3::Ry(0.0087), Point3{0.05, 0, 0.01}};
+
+  Localizer localizer(planarPrior);
+  localizer.Reset(Pose3(), noiseModel::Isotropic::Sigma(6, 0.01), 1);
+  for (uint64_t i = 1; i <= 100; i++) {
+    localizer.AddOdometry({i * 20'000, step, odomNoise});
+    localizer.Optimize();
+  }
+
+  const Pose3 est = Pose3dToGtsamPose3(localizer.GetPoseHistory().back());
+  std::println("planarPrior {}: final z {:.3f} m roll {:.2f} pitch {:.2f} yaw "
+               "{:.2f} deg",
+               planarPrior, est.z(), est.rotation().roll() * 180 / M_PI,
+               est.rotation().pitch() * 180 / M_PI,
+               est.rotation().yaw() * 180 / M_PI);
+  return est;
+}
+
+TEST(LocalizerTest, PlanarPriorHoldsZRollPitch) {
+  const Pose3 est = ClimbWithoutVision(true);
+  EXPECT_LT(std::abs(est.z()), 0.1);
+  EXPECT_LT(std::abs(est.rotation().roll()), 0.05);
+  EXPECT_LT(std::abs(est.rotation().pitch()), 0.05);
+  // yaw is free: 100 x 0.01 rad
+  EXPECT_NEAR(est.rotation().yaw(), 1.0, 0.02);
+}
+
+TEST(LocalizerTest, PlanarPriorOffFollowsOdometry) {
+  const Pose3 est = ClimbWithoutVision(false);
+  // z, roll and pitch follow odometry: z 1 m off, roll/pitch 29/40 deg
+  EXPECT_GT(std::abs(est.z()), 0.5);
+  EXPECT_GT(std::abs(est.rotation().roll()), 0.3);
+  EXPECT_GT(std::abs(est.rotation().pitch()), 0.3);
+}
+
+// The anchor state from Reset() gets the planar prior too: a pose prior that
+// is loose (the robot's and the recovery path's are 1 rad / 1 m) and tilted
+// reads flat after one optimize, not only once odometry arrives.
+TEST(LocalizerTest, PlanarPriorCoversResetAnchor) {
+  const Pose3 tilted{Rot3::Ry(0.3), Point3{2, 3, 0.5}};
+  for (const bool planarPrior : {true, false}) {
+    Localizer localizer(planarPrior);
+    localizer.Reset(tilted, noiseModel::Isotropic::Sigma(6, 1.0), 1);
+    localizer.Optimize();
+    const Pose3 est = localizer.GetLatestWorldToBody();
+    if (planarPrior) {
+      EXPECT_LT(std::abs(est.z()), 0.01);
+      EXPECT_LT(std::abs(est.rotation().pitch()), 0.01);
+    } else {
+      EXPECT_NEAR(est.z(), 0.5, 1e-6);
+      EXPECT_NEAR(est.rotation().pitch(), 0.3, 1e-6);
+    }
+    // x/y are left alone
+    EXPECT_NEAR(est.x(), 2, 1e-3);
+    EXPECT_NEAR(est.y(), 3, 1e-3);
+  }
+}
+
+// Odometry older than the latest state (out of order, or repeated) is
+// dropped: it would add a second step into an existing state, and a second
+// planar prior on it, and move the "latest" state back in time.
+TEST(LocalizerTest, DropsOdometryOlderThanLatestState) {
+  auto odomNoise = noiseModel::Isotropic::Sigma(6, 0.01);
+  const Pose3 step{Rot3(), Point3{1, 0, 0}};
+  Localizer localizer;
+  localizer.Reset(Pose3(), noiseModel::Isotropic::Sigma(6, 0.01), 1);
+  localizer.AddOdometry({100'000, step, odomNoise});
+  localizer.AddOdometry({200'000, step, odomNoise});
+  localizer.AddOdometry({100'000, Pose3{Rot3(), Point3{5, 0, 0}}, odomNoise});
+  localizer.AddOdometry({150'000, step, odomNoise});
+  localizer.Optimize();
+
+  EXPECT_EQ(localizer.GetLastOdomTime(), 200'000u);
+  EXPECT_EQ(Symbol(localizer.GetCurrStateIdx()).index(), 200'000u);
+  EXPECT_NEAR(localizer.GetLatestWorldToBody().x(), 2.0, 1e-3);
 }
 
 // Mount keys tie together every state that saw their camera. Past the 5 s
