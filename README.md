@@ -45,6 +45,27 @@ cmake .. -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE=$WORK/
 ninja -j10
 ```
 
+### Deploying to a coprocessor
+
+`scripts/arm64.sh` does the steps above and deploys over SSH. The toolchain targets Debian trixie, so the coprocessor needs glibc 2.41 or newer: PhotonVision images from v2027 on (Debian trixie, or Ubuntu 26.04 on the RUBIK Pi 3). Older Ubuntu 24.04 images can't run the binary.
+
+```bash
+ssh-copy-id photon@photonvision.local  # once; the PhotonVision image password is "vision"
+scripts/arm64.sh setup                 # once: toolchain + static OpenCV into ~/gtsam-cross
+scripts/arm64.sh deploy                # cross-build into build-arm64/, copy a stripped binary + configs to ~/gtsam-node
+scripts/arm64.sh run                   # deploy, then run on the box in the foreground
+```
+
+`run` uses `sim/gtsam_sim.json` with `ntServerURI` set to this machine's address on the route to the box, so the node connects to a sim running here. Pass a config path to use that file instead. `TARGET` sets the SSH destination (default `photon@photonvision.local`), and `NT_SERVER` and `GTSAM_NT_PORT` set where the node connects. To run the sim against the node on the box, use the same port on both sides:
+
+```bash
+GTSAM_NT_PORT=20000 scripts/arm64.sh run
+# in another terminal, from sim/ (after ./gradlew build extractReleaseNative -x test)
+SIM_NT_PORT=20000 SIM_SCENARIO=MIXED SIM_NOISE=none SIM_SEED=1 SIM_LOG_DIR=logs/box SIM_LOG_NAME=mixed \
+  ~/wpilib/2027_alpha7/jdk/bin/java -Djava.library.path=$PWD/build/jni/release -jar build/libs/sim.jar
+./analyze.py logs/box/mixed.wpilog
+```
+
 # Running a photon sim example
 
 [This sim example](https://github.com/PhotonVision/champs_2024/tree/gtsam-testing/sim_projects/apriltag_yaw_only) in the gtsam-testing branch is set up to provide simulated data to the current build of gtsam-playground. Just run it as a robot simulation project! The NT server URI is set by changing the JSON below. If you're running this in WSL2, the URI must be set to the IP address of your computer in **Windows**.
