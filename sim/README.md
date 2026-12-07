@@ -49,3 +49,5 @@ capture time but reached the node in the first robot tick after photon published
 right after that tick's odometry, so its arrival is the first `odom_twist` after the matching
 `/photonvision/<cam>/rawBytes` record (matched on the capture time in its metadata). Frames with
 no photon result to match are sent 80 ms after capture.
+A robot log from `gtsam-recorder` (see [tools/README.md](../tools/README.md)) has the measured
+arrival of every value, and those are used instead.
