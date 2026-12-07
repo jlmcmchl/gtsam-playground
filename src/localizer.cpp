@@ -24,6 +24,7 @@
 
 #include "localizer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -90,19 +91,6 @@ TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
   const KeyVector expiring =
       findKeysBefore(getCurrentTimestamp() - smootherLag_);
 
-  FastMap<Key, int> groups;
-  int group = 0;
-  double lastTime = -1;
-  for (const auto &[time, key] : timestampKeyMap_) {
-    if (time != lastTime) {
-      ++group;
-      lastTime = time;
-    }
-    groups[key] = group;
-  }
-  for (Key key : expiring)
-    groups[key] = 0;
-
   // Normally empty now; kept so a non-leaf expiring key is still handled.
   const auto additional =
       BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
@@ -120,6 +108,70 @@ TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
        it != timestampKeyMap_.end(); ++it)
     if (variableIndex.find(it->second) != variableIndex.end())
       reeliminate.push_back(it->second);
+  // Groups: one per distinct timestamp, oldest first. iSAM2 copies and
+  // filters this map every update, which for the whole window cost ~0.5 ms
+  // on the RUBIK Pi. So except on updates where iSAM2 may relinearize (and
+  // so re-eliminate keys we can't predict), give groups only to the keys it
+  // will re-eliminate: those of the new factors and the extra keys, and every
+  // clique above them up to the root. A key iSAM2 re-eliminates without a
+  // group would go first (group 0), with the expiring keys.
+  ++updates_;
+  const ISAM2Params &isamParams = isam_.params();
+  const bool mayRelinearize = isamParams.enableRelinearization &&
+                              updates_ % isamParams.relinearizeSkip == 0;
+  FastMap<Key, int> groups;
+  // Small windows (just after a reset) may take iSAM2's batch path, which
+  // re-eliminates everything; the full map is cheap there anyway.
+  if (mayRelinearize || timestampKeyMap_.size() < 64) {
+    int group = 0;
+    double lastTime = -1;
+    for (const auto &[time, key] : timestampKeyMap_) {
+      if (time != lastTime) {
+        ++group;
+        lastTime = time;
+      }
+      groups[key] = group;
+    }
+  } else {
+    KeySet affected;
+    const auto &nodes = isam_.nodes();
+    const auto addPath = [&](Key key) {
+      const auto node = nodes.find(key);
+      if (node == nodes.end()) {
+        affected.insert(key);
+        return;
+      }
+      for (ISAM2::sharedClique c = node->second; c; c = c->parent()) {
+        bool added = false;
+        for (Key frontal : c->conditional()->frontals())
+          added |= affected.insert(frontal).second;
+        if (!added)
+          break; // this clique and everything above it is already in
+      }
+    };
+    for (Key key : newFactors.keys())
+      addPath(key);
+    for (Key key : reeliminate)
+      addPath(key);
+    std::vector<std::pair<double, Key>> byTime;
+    byTime.reserve(affected.size());
+    for (Key key : affected)
+      if (const auto t = keyTimestampMap_.find(key); t != keyTimestampMap_.end())
+        byTime.emplace_back(t->second, key);
+    std::sort(byTime.begin(), byTime.end());
+    int group = 0;
+    double lastTime = -1;
+    for (const auto &[time, key] : byTime) {
+      if (time != lastTime) {
+        ++group;
+        lastTime = time;
+      }
+      groups[key] = group;
+    }
+  }
+  for (Key key : expiring)
+    groups[key] = 0;
+
   isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
                              reeliminate);
   if (!expiring.empty())

@@ -52,6 +52,9 @@ public:
                 const gtsam::Values &newTheta,
                 const KeyTimestampMap &timestamps,
                 const gtsam::FactorIndices &factorsToRemove);
+
+private:
+  size_t updates_ = 0; // iSAM2 updates so far, to tell when it relinearizes
 };
 
 class Localizer {
