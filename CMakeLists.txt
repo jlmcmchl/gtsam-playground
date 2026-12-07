@@ -129,6 +129,10 @@ target_link_libraries(gtsam-node gtsam-localizer)
 
 install(TARGETS gtsam-node)
 
+# Replays a sim wpilog's node inputs over NT in real time; see sim/README.md
+add_executable(nt-replay tools/nt_replay.cpp)
+target_link_libraries(nt-replay ntcore datalog)
+
 set(gtest_build_tests OFF CACHE BOOL "" INTERNAL) # we dont wanna include python pointlessly (update: its still getting find_packaged somewhere)
 set(gtest_build_samples OFF CACHE BOOL "" INTERNAL)
 set(gtest_force_shared_crt ON CACHE BOOL "" INTERNAL) # for windows, says the original comment
