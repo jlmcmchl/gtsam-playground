@@ -51,7 +51,7 @@ struct CameraVisionObservation {
   // Pixel noise in camera
   gtsam::SharedNoiseModel cameraNoise;
   // Which camera took this; frames from one camera share one estimated mount
-  std::string camera = "";
+  std::string cameraName;
 };
 
 struct OdometryObservation {
