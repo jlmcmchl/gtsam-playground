@@ -107,8 +107,21 @@ TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
   const auto additional =
       BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
           isam_, expiring);
+  KeyList reeliminate(additional.begin(), additional.end());
+  // The order only applies to keys iSAM2 re-eliminates. A key stamped with
+  // the current time but in no new factor (with #23, a camera mount that saw
+  // no tag this update) would keep its old place, sink as newer states are
+  // added above it, and pull that whole stretch back in when a factor finally
+  // touches it. Re-eliminating the current keys every update keeps them in
+  // the root, where that costs nothing extra.
+  const double now = getCurrentTimestamp();
+  const VariableIndex &variableIndex = isam_.getVariableIndex();
+  for (auto it = timestampKeyMap_.lower_bound(now);
+       it != timestampKeyMap_.end(); ++it)
+    if (variableIndex.find(it->second) != variableIndex.end())
+      reeliminate.push_back(it->second);
   isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
-                             KeyList(additional.begin(), additional.end()));
+                             reeliminate);
   if (!expiring.empty())
     isam_.marginalizeLeaves(FastList<Key>(expiring.begin(), expiring.end()));
   eraseKeyTimestampMap(expiring);
