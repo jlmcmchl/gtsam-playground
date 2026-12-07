@@ -80,6 +80,9 @@ public:
   const std::vector<wpi::math::Pose3d> GetPoseHistory() const;
 
 protected:
+  // Whether the next update would relinearize some state
+  bool RelinearizationPending() const;
+
   // New factor graph to add to our smoother at the next call to Optimize()
   gtsam::ExpressionFactorGraph graph{};
   // New inital guesses to add to our smoother at the next call to Optimize()
@@ -92,6 +95,10 @@ protected:
   // Odometry delta leading into each state: key -> (previous key, prevTkey).
   // Used to interpolate vision observations between odometry states.
   std::map<Key, std::pair<Key, gtsam::Pose3>> odomDeltaInto{};
+  // Tag frames added since Reset()
+  int framesSinceReset = 0;
+  // Relinearizing every update while a reset estimate converges
+  bool converging = true;
   // Whether we've logged falling back to nearest-state snapping since Reset()
   bool warnedSnapping = false;
 
