@@ -60,7 +60,4 @@ private:
   wpi::nt::StructSubscriber<wpi::math::Twist3d> odomSub;
 
   LocalizerConfig config;
-  ::gtsam::SharedNoiseModel priorNoise;
-
-  std::optional<Timestamped<Pose3WithNoise>> newPriorPose;
 };

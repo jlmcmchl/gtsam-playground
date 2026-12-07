@@ -28,6 +28,11 @@
 
 #include <wpi/nt/NetworkTableInstance.hpp>
 
+// Stdev on every component (rad, rad, rad, m, m, m) of the pose prior the
+// robot sends. It used to be implicit: a null noise model is unit sigma.
+// ponytail: fixed; send the robot's own stdevs if a guess is ever that good.
+constexpr double kPosePriorSigma = 1.0;
+
 ConfigListener::ConfigListener(LocalizerConfig config)
     : layoutSub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetStringTopic(config.rootTableName + "/input/tag_layout")
@@ -74,7 +79,8 @@ std::optional<Timestamped<Pose3WithNoise>> ConfigListener::NewPosePrior() {
     }
     return Timestamped<Pose3WithNoise>{
         // NT timestamps are ns since WPILib 2027; the localizer keys on us
-        static_cast<uint64_t>(newGuesses.back().time / 1000), pose};
+        static_cast<uint64_t>(newGuesses.back().time / 1000),
+        {pose, gtsam::noiseModel::Isotropic::Sigma(6, kPosePriorSigma)}};
   }
 
   return std::nullopt;

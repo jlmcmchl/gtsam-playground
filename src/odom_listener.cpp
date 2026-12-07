@@ -63,9 +63,7 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
-      config(config), priorNoise(noiseModel::Diagonal::Sigmas(
-                          // initial guess stdev: rad,rad,rad,m, m, m
-                          (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
+      config(config) {}
 
 // Largest odometry step accepted. Far beyond anything a robot does in one
 // step (2 m in 20 ms is 100 m/s), but loose enough for a robot loop that
