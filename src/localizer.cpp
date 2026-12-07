@@ -290,6 +290,9 @@ Pose3_ Localizer::MountFor(const std::string &cameraName,
   // cameras or re-anchors (at most one per camera per kMountStepUs), earlier
   // sums stay and over-constrain a little. Track and remove the old factor
   // if that matters.
+  // A lone camera is left to its 1 cm prior: pinning it too changed nothing
+  // beyond seed spread in sim (one camera, STRAIGHT/MIXED/SQUARE x
+  // cam/wear/none, 3 seeds; e.g. MIXED wear 26.9 vs 27.2 cm RMS).
   if (cameraMounts.size() > 1) {
     Point3_ sum = translation(Pose3_(key));
     Point3 anchors = robotTcam.translation();
