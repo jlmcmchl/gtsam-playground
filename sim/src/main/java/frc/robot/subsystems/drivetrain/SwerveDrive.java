@@ -83,7 +83,8 @@ public class SwerveDrive {
     // What an accelerometer would read (field frame), and the true velocity it's derived from
     private Translation2d accelField = Translation2d.ZERO, lastTrueVel = Translation2d.ZERO;
     // Slip detector: velocity from the accelerometer, leaking toward the wheels' velocity
-    private static final double kSlipLeakS = 0.5, kSlipVel = 0.1;
+    // kSlipVelErrThreshold: wheel vs accelerometer velocity error (m/s) that gives scale 1
+    private static final double kSlipLeakS = 0.5, kSlipVelErrThreshold = 0.1;
     private Translation2d imuVel = Translation2d.ZERO, lastWheelVel = Translation2d.ZERO;
     private double slipScale = 1;
     // For the odometry twist sent to gtsam
@@ -138,16 +139,20 @@ public class SwerveDrive {
         poseEstimator.update(getGyroYaw(), getModulePositions());
 
         // Slip detector: the wheels and the accelerometer disagree about velocity when the wheels
-        // slip or the robot is pushed or pinned. The leak keeps accelerometer drift from building up.
-        // ponytail: noiseless accelerometer; a real one needs a bias estimate and a higher threshold
+        // slip or the robot is pushed or pinned. The leak keeps accelerometer drift from building
+        // up.
+        // ponytail: noiseless accelerometer. On a robot, estimate the accelerometer bias while
+        // stopped, raise kSlipVelErrThreshold above its noise, add a module-disagreement check
+        // and cap the scale
         var v = getChassisSpeeds();
         var wheelVelNow = new Translation2d(v.vx, v.vy).rotateBy(getGyroYaw());
         // The sim's accelerometer is differenced from poses, i.e. from mean velocity over a step
-        var wheelVel = wheelVelNow.plus(lastWheelVel).div(2);
+        var wheelVelMean = wheelVelNow.plus(lastWheelVel).div(2);
         lastWheelVel = wheelVelNow;
         double dt = Robot.DEFAULT_PERIOD;
-        imuVel = imuVel.plus(accelField.times(dt)).plus(wheelVel.minus(imuVel).times(dt / kSlipLeakS));
-        slipScale = Math.max(1, wheelVel.minus(imuVel).getNorm() / kSlipVel);
+        imuVel = imuVel.plus(accelField.times(dt))
+                .plus(wheelVelMean.minus(imuVel).times(dt / kSlipLeakS));
+        slipScale = Math.max(1, wheelVelMean.minus(imuVel).getNorm() / kSlipVelErrThreshold);
     }
 
     /** How much less to trust this step's wheel translation (>= 1), from the slip detector. */
@@ -399,7 +404,8 @@ public class SwerveDrive {
         }
         var truePose = swerveDriveSim.getPose();
         double dYaw = truePose.getRotation().minus(lastTruePose.getRotation()).getRadians();
-        var trueVel = truePose.getTranslation().minus(lastTruePose.getTranslation()).div(Robot.DEFAULT_PERIOD);
+        var trueVel =
+                truePose.getTranslation().minus(lastTruePose.getTranslation()).div(Robot.DEFAULT_PERIOD);
         accelField = trueVel.minus(lastTrueVel).div(Robot.DEFAULT_PERIOD);
         lastTrueVel = trueVel;
         lastTruePose = truePose;
