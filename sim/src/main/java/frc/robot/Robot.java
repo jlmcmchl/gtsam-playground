@@ -15,7 +15,8 @@ import frc.robot.subsystems.drivetrain.SwerveDrive;
 /**
  * Headless scenario runner. Env: SIM_SCENARIO, SIM_NOISE, SIM_SEED, SIM_LOG_DIR, SIM_LOG_NAME,
  * SIM_NT_PORT, SIM_SPEED (sim seconds per wall second, default 1), SIM_BLACKOUT (DARK/VISIBLE
- * seconds: once driving starts, cameras alternate VISIBLE s on then DARK s off). Waits for
+ * seconds, both > 0: once driving starts, cameras alternate VISIBLE s on then DARK s off; frames
+ * are kept or dropped by capture time). Waits for
  * gtsam-node to connect, sends the tag layout, then the true start pose as the prior, runs the
  * scenario, and exits.
  */
@@ -37,8 +38,11 @@ public class Robot extends TimedRobot {
     private int exitCode = 0;
     private Thread clockThread;
     private final double speed = Double.parseDouble(System.getenv().getOrDefault("SIM_SPEED", "1"));
-    private final double[] blackout = parseBlackout(System.getenv("SIM_BLACKOUT"));
-    // Logged each RUN loop so analyze.py can find the windows
+    private final Blackout blackout = Blackout.parse(System.getenv("SIM_BLACKOUT"));
+    // Drive start (1 s into RUN) on the photon capture-time clock (Timer.getTimestamp()); NaN before RUN
+    private double driveStart = Double.NaN;
+    // Set every RUN loop, but NT drops repeated values, so the log has it on change only: true at
+    // each blackout start, false at each end. analyze.py reads it that way.
     private final BooleanPublisher blackoutPub =
             NetworkTableInstance.getDefault().getBooleanTopic("/sim/blackout").publish();
 
@@ -118,16 +122,17 @@ public class Robot extends TimedRobot {
     @Override
     public void robotPeriodic() {
         drivetrain.periodic();
-        // Poll even when dark so frames captured in a blackout are dropped, not delivered after it
-        boolean dark = isDark();
+        // Keep or drop each frame by when it was captured, not when it arrives (50 +- 15 ms later):
+        // a frame captured in a blackout is dropped even if it arrives after it, and one captured
+        // just before a blackout is still used when it arrives inside it
         var frames =
                 vision.poll(
                         (pose, ts, stdDevs) -> {
-                            if (dark) return;
+                            if (isDarkAt(ts)) return;
                             drivetrain.addVisionMeasurement(pose, ts, stdDevs);
                             if (phase == Phase.RUN) gtsam.sendVisionEst(pose, ts);
                         });
-        if (dark) frames.clear();
+        frames.removeIf(f -> isDarkAt(f.result().getTimestampSeconds()));
 
         // Exactly one gtsam-node per run: a second client (e.g. a node left over from another sweep
         // on this port) would publish estimates into this run's log
@@ -154,6 +159,7 @@ public class Robot extends TimedRobot {
                     gtsam.sendPrior(drivetrain.getSimPose(), t);
                     drivetrain.getOdomTwist(); // discard motion before the prior
                     next(Phase.RUN);
+                    driveStart = Timer.getTimestamp() + 1.0;
                 }
             }
             case RUN -> {
@@ -161,7 +167,7 @@ public class Robot extends TimedRobot {
                 gtsam.sendOdom(drivetrain.getOdomTwist(), t);
                 for (var f : frames) gtsam.sendFrame(f);
                 gtsam.sendTruth(drivetrain.getSimPose(), drivetrain.getPose(), t);
-                if (blackout != null) blackoutPub.set(dark, t);
+                if (blackout != null) blackoutPub.set(isDarkAt(Timer.getTimestamp()), t);
                 if (phaseTimer.hasElapsed(scenario.durationSeconds + 2.0)) finish();
             }
             case DONE -> {
@@ -186,18 +192,32 @@ public class Robot extends TimedRobot {
         drivetrain.driveTrueFieldRelative(0, 0, 0);
     }
 
-    /** "DARK/VISIBLE" seconds, or null when unset. */
-    private static double[] parseBlackout(String s) {
-        if (s == null || s.isEmpty()) return null;
-        var p = s.split("/");
-        return new double[] {Double.parseDouble(p[0]), Double.parseDouble(p[1])};
+    /** Blackout schedule: {@code visible} s of vision, then {@code dark} s without, repeating. */
+    private record Blackout(double dark, double visible) {
+        /** "DARK/VISIBLE" seconds, or null when unset. */
+        static Blackout parse(String s) {
+            if (s == null || s.isEmpty()) return null;
+            var p = s.split("/");
+            try {
+                if (p.length == 2) {
+                    var b = new Blackout(Double.parseDouble(p[0]), Double.parseDouble(p[1]));
+                    if (b.dark > 0 && b.visible > 0 && Double.isFinite(b.dark + b.visible)) return b;
+                }
+            } catch (NumberFormatException e) {
+                // fall through
+            }
+            throw new IllegalArgumentException("SIM_BLACKOUT=" + s + ": expected DARK/VISIBLE seconds, both > 0");
+        }
     }
 
-    /** In a blackout window: cycles start at drive start (1 s into RUN) with VISIBLE seconds of vision. */
-    private boolean isDark() {
-        if (blackout == null || phase != Phase.RUN) return false;
-        double t = phaseTimer.get() - 1.0;
-        return t >= 0 && t % (blackout[0] + blackout[1]) >= blackout[1];
+    /**
+     * Whether a frame captured at {@code ts} (Timer.getTimestamp() seconds, the clock photon
+     * stamps frames with) falls in a blackout. Cycles start at drive start with VISIBLE s of vision.
+     */
+    private boolean isDarkAt(double ts) {
+        if (blackout == null || Double.isNaN(driveStart)) return false;
+        double t = ts - driveStart;
+        return t >= 0 && t % (blackout.dark + blackout.visible) >= blackout.visible;
     }
 
     private void next(Phase p) {
