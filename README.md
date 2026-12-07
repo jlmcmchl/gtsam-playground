@@ -1,14 +1,19 @@
 # Setup
 
-These instructions are intended for use on Linux (including WSL) only.
+Builds on Linux (Debian trixie works out of the box), macOS and Windows; CI covers Linux, arm64/x86 cross builds and Windows.
+WPILib 2027 needs:
 
-You'll probably need to install these packages:
+- a C++23 compiler: gcc 14+, clang with libc++, or Apple clang
+- CMake 3.28 or newer
+- OpenCV 4.7 or newer (for `cv::undistortImagePoints`)
+
+On Debian trixie:
 
 ```
-build-essential cmake ninja-build mold
+sudo apt install build-essential cmake ninja-build mold libopencv-dev
 ```
 
-With these packages installed, configure using CMake. I'm using Ninja, but any generator will work. And mold is just insanely fast
+Configure with CMake. I'm using Ninja, but any generator will work. mold is optional, just insanely fast
 
 ```
 cmake -B build -GNinja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold"
@@ -18,10 +23,12 @@ For Windows, use this instead: `cmake -B build -S .`
 
 Depending on your RAM, you may need to use `-j <number>` to control the number of jobs when building.
 
-And build and run the actual executable! This will take a while
+Build and run the node, and the unit tests (run them from the repo root). The first build takes a while
 
 ```
-clear && cmake --build build --target gtsam-node && ./build/bin/gtsam-node
+cmake --build build --target gtsam-node localizer_test
+./build/bin/gtsam-node
+./build/bin/localizer_test
 ```
 
 ## Cross Compiling
@@ -66,25 +73,25 @@ SIM_NT_PORT=20000 SIM_SCENARIO=MIXED SIM_NOISE=none SIM_SEED=1 SIM_LOG_DIR=logs/
 ./analyze.py logs/box/mixed.wpilog
 ```
 
-# Running a photon sim example
+# Simulation
 
-[This sim example](https://github.com/PhotonVision/champs_2024/tree/gtsam-testing/sim_projects/apriltag_yaw_only) in the gtsam-testing branch is set up to provide simulated data to the current build of gtsam-playground. Just run it as a robot simulation project! The NT server URI is set by changing the JSON below. If you're running this in WSL2, the URI must be set to the IP address of your computer in **Windows**.
+`sim/` holds a headless WPILib 2027 robot sim with simulated PhotonVision cameras that feeds gtsam-node over NT and logs truth next to the estimate, plus scripts to sweep scenarios and noise sources and score the results. See [sim/README.md](sim/README.md) to run it and [sim/CHECKLIST.md](sim/CHECKLIST.md) for results so far.
 
-I visualize output data usually using advantagescope. The 3d visualizer is great.
-
-In order for the data transfer to work properly, start advantagescope, then sim, then run gtsam-node. The /SmartDashboard/VisionSystemSim-main/Sim Field/Gtsam Robot topic will show the fused pose of the robot.
+I visualize output data usually using AdvantageScope. The 3d visualizer is great.
 
 `GTSAM_NT_PORT` overrides the NT4 server port (1-65535; default 5810), for example to run several sim and node pairs side by side, each on its own port. The node prints the server and port it connects to, and exits if the value isn't a valid port.
 
 # NT API
 
-As of right now, these are our publishers/subscribers. The NT4-provided set timestamp is used for latency compensation. The list of camera names is configured by changing the config JSON. If no arguemnts are provided, the config is pulled from the file `test/resources/simulator.json`. If one argument is provided to gtsam-node, then that arguemnt is used as the path instead. The JSON example below shows two cameras with given tag corner pixel standard deviations, plus global odometry standard deviations on rotation and translation.
+As of right now, these are our publishers/subscribers. The NT4-provided set timestamp is used for latency compensation. The list of camera names is configured by changing the config JSON. If no arguments are provided, the config is pulled from the file `test/resources/simulator.json`. If one argument is provided to gtsam-node, then that argument is used as the path instead. The JSON example below shows two cameras with given tag corner pixel standard deviations, plus global odometry standard deviations on rotation and translation.
 
 `rotNoise` / `transNoise` are the per-step stdev floor (rad, m) for each odometry twist, in order [x y z]. Because it is per step, the floor alone accumulates `floor * sqrt(steps)`: at 50 Hz, 4 mm per step is about 28 mm of drift per second even when stationary, so keep it small.
 
 The optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter` make odometry a random walk in distance traveled: each step adds `k^2 * |motion|` of variance, where |motion| is the twist's rotation angle or translation distance, so `sigma^2 = floor^2 + k^2 * |motion|`. `k` is the stdev accumulated over 1 rad / 1 m of motion, independent of loop rate; over `d` meters it grows as `k * sqrt(d)`. They default to 0 (fixed per-step noise). As a starting point, `transNoisePerSqrtMeter` of 0.02 (2 cm after 1 m, 6 cm after 9 m) and `rotNoisePerSqrtRadian` of 0.005 with a gyro; tune from logs.
 
-A [reference implementation from robot code](https://github.com/PhotonVision/champs_2024/blob/gtsam-testing/sim_projects/apriltag_yaw_only/src/main/java/frc/robot/GtsamInterface.java) is also available.
+`sim/src/main/java/frc/robot/GtsamInterface.java` is a reference implementation of the robot side.
+
+Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (each with `subtableName` and `pixelNoise`, the tag corner stdev in pixels), `rotNoise` and `transNoise` (required), and the optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter`.
 
 ```json
 {
@@ -108,23 +115,30 @@ A [reference implementation from robot code](https://github.com/PhotonVision/cha
 
 ```
 
+Stamp odometry and tag frames with the NT time they were measured. Outputs are stamped with the time of the latest odometry.
+
 Subscribers
 
-| Topic                                     | Type                  | Remark                                                                            |
-|-------------------------------------------|-----------------------|-----------------------------------------------------------------------------------|
-| {root}/{camera name}/input/tags           | [struct:TagDetection[]](https://github.com/PhotonVision/champs_2024/blob/gtsam-testing/sim_projects/apriltag_yaw_only/src/main/java/frc/robot/TagDetectionStruct.java) | List of currently observed tags. The image coordinates must be un-distorted first |
-| {root}/{camera name}/input/robotTcam      | struct:Transform3d    | Current robot->camera transform                                                   |
-| {root}/{camera name}/input/cam_intrinsics | double[]              | Camera pinhole-only intrinsics, order must be [fx fy cx cy]                       |
-| {root}/input/odom_twist                   | struct:Twist3d        | Twist from the last timestamp to now                                              |
+| Topic                                       | Type                  | Remark |
+|---------------------------------------------|-----------------------|--------|
+| {root}/input/odom_twist                     | struct:Twist3d        | Twist from the last odometry timestamp to this one. Send every one (the node reads the whole queue) |
+| {root}/input/tag_layout                     | string                | Field layout JSON: WPILib 2027 fields JSON (`field-tags`) or a pre-2027 AprilTagFieldLayout (`tags`). Defaults to 2025 Reefscape (welded). A new layout waits for a new prior |
+| {root}/input/pose_initial_guess             | struct:Pose3d         | Pose prior; resets the graph to this pose (stdev 1 rad / 1 m per axis) at its timestamp. Nothing is estimated until one arrives |
+| {root}/{camera name}/input/tags             | struct:TagDetection[] | Tags seen in one frame: `uint32 id; double cx1, cy1, ... cx4, cy4` (corners in raw, distorted pixels; the node undistorts them) |
+| {root}/{camera name}/input/robotTcam        | struct:Transform3d    | Robot to camera transform |
+| {root}/{camera name}/input/cam_intrinsics   | double[]              | 12 values: [fx fy cx cy] then 8 OpenCV distortion coefficients [k1 k2 p1 p2 k3 k4 k5 k6] |
 
 Publishers
 
-| Topic                        | Type            | Remark                                                                         |
-|------------------------------|-----------------|--------------------------------------------------------------------------------|
-| {root}/output/optimized_pose | struct:Pose3d   | The optimized pose/its timestamp                                               |
-| {root}/output/optimized_traj | struct:Pose3d[] | List of (some subset of) optimized past poses over time                        |
-| {root}/output/pose_stddev    | double[]        | Standard deviation of most recent optimized pose. Order is [rx ry rz tx ty tz] |
-| {root}/output/odom_scale     | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
+| Topic                           | Type            | Remark |
+|---------------------------------|-----------------|--------|
+| {root}/output/optimized_pose    | struct:Pose3d   | Field to robot pose at the latest odometry time |
+| {root}/output/optimized_traj    | struct:Pose3d[] | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
+| {root}/output/pose_stddev       | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
+| {root}/output/odom_scale        | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
+| {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
+| {root}/output/had_issue         | boolean         | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
+| {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
 
 # Notes
 

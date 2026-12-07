@@ -32,6 +32,9 @@
 using std::vector;
 using namespace gtsam;
 
+// optimized_traj period: 5 Hz
+constexpr uint64_t kTrajPeriodUs = 200'000;
+
 DataPublisher::DataPublisher(std::string rootTable,
                              std::shared_ptr<Localizer> localizer_)
     : localizer(localizer_),
@@ -45,10 +48,7 @@ DataPublisher::DataPublisher(std::string rootTable,
       trajectoryHistoryPub(wpi::nt::NetworkTableInstance::GetDefault()
                                .GetStructArrayTopic<wpi::math::Pose3d>(
                                    rootTable + "/output/optimized_traj")
-                               .Publish({
-                                   .sendAll = true,
-                                   .keepDuplicates = true,
-                               })),
+                               .Publish()),
       stdDevPub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetDoubleArrayTopic(rootTable + "/output/pose_stddev")
                     .Publish({
@@ -95,11 +95,16 @@ void DataPublisher::Update() {
   }
   odomScalePub.Set(localizer->GetLatestOdomScale(), time);
   {
-    static int i;
-    i++;
-
-    // if (i % 3 == 2)
-    //   trajectoryHistoryPub.Set(localizer->GetPoseHistory());
+    // The whole window is ~250 poses (~14 KB), so send it at most every
+    // kTrajPeriodUs of robot time rather than with every pose: it would
+    // swamp NT and the rio's log. Also sent right after a reset to an earlier
+    // time.
+    const uint64_t timeUs = localizer->GetLastOdomTime();
+    if (!lastTrajTimeUs || timeUs >= *lastTrajTimeUs + kTrajPeriodUs ||
+        timeUs < *lastTrajTimeUs) {
+      trajectoryHistoryPub.Set(localizer->GetPoseHistory(), time);
+      lastTrajTimeUs = timeUs;
+    }
   }
 }
 

@@ -51,12 +51,14 @@ inline const vector<wpi::fields::FieldTag> kDefaultLayout{
     wpi::fields::GetField(wpi::fields::FieldId::FRC_2025_REEFSCAPE_WELDED)
         .GetTags()};
 
-float width = 6.5 * 25.4 / 1000.0; // 6.5in wide tag
+// FRC 36h11 tags: 6.5 in black square (the corners we detect)
+// ponytail: fixed; make it config/layout-driven if a field uses another size.
+constexpr double kTagWidthM = 6.5 * 25.4 / 1000.0;
 vector<Point3> tagToCorners{
-    {0, -width / 2.0, -width / 2.0},
-    {0, width / 2.0, -width / 2.0},
-    {0, width / 2.0, width / 2.0},
-    {0, -width / 2.0, width / 2.0},
+    {0, -kTagWidthM / 2.0, -kTagWidthM / 2.0},
+    {0, kTagWidthM / 2.0, -kTagWidthM / 2.0},
+    {0, kTagWidthM / 2.0, kTagWidthM / 2.0},
+    {0, -kTagWidthM / 2.0, kTagWidthM / 2.0},
 };
 
 map<int, Pose3> worldTtags = TagLayoutToMap(kDefaultLayout);

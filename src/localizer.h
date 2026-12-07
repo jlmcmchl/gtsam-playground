@@ -76,9 +76,6 @@ public:
 
   void Optimize();
 
-  // inline void ExportGraph(std::ostream& os) {
-  //   smootherISAM2.getFactors().saveGraph(os);
-  // }
   inline void Print(const std::string_view prefix = "") {
     std::println("{}", prefix);
     smootherISAM2.print();

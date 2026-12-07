@@ -27,6 +27,7 @@
 #include <gtsam/linear/NoiseModel.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <wpi/math/geometry/Pose3d.hpp>
@@ -60,8 +61,10 @@ private:
 
   // field-robot optimized pose
   wpi::nt::StructPublisher<wpi::math::Pose3d> optimizedPosePub;
-  // Trajectory over an arbitrary past time
+  // every state in the smoother window, oldest first, for plotting
   wpi::nt::StructArrayPublisher<wpi::math::Pose3d> trajectoryHistoryPub;
+  // robot time (us) optimized_traj was last sent for
+  std::optional<uint64_t> lastTrajTimeUs;
   // standard deviations on rx ry rz tx ty tz
   wpi::nt::DoubleArrayPublisher stdDevPub;
   // estimated odometry translation scale (true travel / reported)
