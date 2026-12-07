@@ -22,7 +22,11 @@
  * SOFTWARE.
  */
 
+#include <format>
+
 #include <gtest/gtest.h>
+
+#include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
 
 #include "TagModel.h"
 #include "localizer.h"
@@ -186,10 +190,8 @@ TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
   ASSERT_TRUE(localizer.AddTagObservation(observe(540'000)));
   // exact hit on a state
   ASSERT_TRUE(localizer.AddTagObservation(observe(300'000)));
-  // iSAM2 takes one Gauss-Newton step per update; let it converge from the
-  // initial guess like the node's loop would
-  for (int i = 0; i < 10; i++)
-    localizer.Optimize();
+  // one pass, as the node runs per input
+  localizer.Optimize();
 
   const auto history = localizer.GetPoseHistory();
   ASSERT_EQ(history.size(), 7u);
@@ -254,4 +256,211 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
   EXPECT_LT((est.translation() - truth.translation()).norm(), 0.01);
   EXPECT_LT(Rot3::Logmap(est.rotation().between(truth.rotation())).norm(),
             0.01);
+}
+
+namespace {
+// Records every factor and initial guess fed to the smoother, so a test can
+// batch-solve the same problem without a window or incremental updates.
+class RecordingLocalizer : public Localizer {
+public:
+  void Optimize() {
+    all.push_back(graph.begin(), graph.end());
+    init.insert(currentEstimate);
+    Localizer::Optimize();
+  }
+
+  // The exact optimum of everything seen so far, at the latest state
+  Pose3 BatchOptimum(const Pose3 &truth) const {
+    Values start;
+    for (const gtsam::Key key : init.keys())
+      start.insert(key, truth);
+    LevenbergMarquardtParams params;
+    params.maxIterations = 200;
+    params.relativeErrorTol = 1e-12;
+    params.absoluteErrorTol = 1e-12;
+    return LevenbergMarquardtOptimizer(all, start, params)
+        .optimize()
+        .at<Pose3>(GetCurrStateIdx());
+  }
+
+  NonlinearFactorGraph all;
+  Values init;
+};
+
+// A stationary robot 1.7 m from tag 10 on the 2025 red reef (faces -x), with
+// the robot's usual unit-sigma prior and the shipped configs' 10 px pixel
+// noise. Vision is perfect: corners are projected from the true pose.
+// Each odometry step runs one Optimize(), like one node pass per input.
+struct StationaryTagScenario {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  const Cal3_S2 K{1000, 1000, 0, 960 / 2, 720 / 2};
+  const Pose3 truth{Rot3(), Point3{10, 4.0, 0}};
+  double pixelSigma = 10.0;
+  // 50 Hz odometry with a frame every 5th step (10 Hz), captured at the step
+  uint64_t odomPeriodUs = 20'000;
+  int visionEvery = 5;
+  uint64_t latencyUs = 0;
+
+  RecordingLocalizer localizer;
+  uint64_t t = 1;
+
+  // Reset to truth offset by (dx, dy) m and dyaw rad
+  void Reset(double dx, double dy, double dyaw) {
+    const Pose3 start(Rot3::Yaw(dyaw) * truth.rotation(),
+                      truth.translation() + Point3(dx, dy, 0));
+    localizer.Reset(start, noiseModel::Isotropic::Sigma(6, 1.0), t);
+    localizer.Optimize();
+  }
+
+  void Run(double seconds) {
+    Vector6 odomSigma;
+    odomSigma << Vector3::Constant(0.0087), Vector3::Constant(0.004);
+    const auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+    const auto pixelNoise = noiseModel::Isotropic::Sigma(2, pixelSigma);
+
+    PinholeCamera<Cal3_S2> camera(truth.compose(bodyPcamera), K);
+    const auto worldPcorners = TagModel::WorldToCorners(10).value();
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners)
+      corners.push_back(camera.project(c));
+
+    const int steps = static_cast<int>(seconds * 1e6 / odomPeriodUs);
+    for (int i = 0; i < steps; i++) {
+      t += odomPeriodUs;
+      localizer.AddOdometry({t, Pose3(), odomNoise});
+      if (i % visionEvery == visionEvery - 1)
+        EXPECT_TRUE(localizer.AddTagObservation({t - latencyUs, 10, corners,
+                                                 Cal3_S2_(K), bodyPcamera,
+                                                 pixelNoise}));
+      localizer.Optimize();
+    }
+  }
+
+  Pose3 Estimate() const { return localizer.GetLatestWorldToBody(); }
+};
+
+double TransError(const Pose3 &a, const Pose3 &b) {
+  return (a.translation() - b.translation()).norm();
+}
+double RotError(const Pose3 &a, const Pose3 &b) {
+  return Rot3::Logmap(a.rotation().between(b.rotation())).norm();
+}
+} // namespace
+
+// Cauchy weights are set when a corner factor is linearized. Frames that
+// arrive while the estimate is metres off get almost no weight, and with
+// iSAM2's default relinearization (threshold 0.1, every 10th update) they
+// were rarely reweighted: these starts locked in 1.5-3.6 m and up to pi rad
+// off. The bound isn't ~0 because the optimum itself isn't (see
+// LargeOffsetReachesBatchOptimum).
+TEST(LocalizerTest, ConvergesFromBadInitialGuess) {
+  struct Case {
+    double dx, dy, dyaw;
+    bool tenHz; // 10 Hz odometry, frames captured 50 ms before each step
+  };
+  for (const Case c : {Case{0, 1.5, 0.2, true}, Case{0, -1.5, -0.2, true},
+                       Case{1, 1.5, 0.2, false}, Case{1, -1.5, -0.2, false}}) {
+    SCOPED_TRACE(std::format("offset ({}, {}) m, {} rad, {} Hz", c.dx, c.dy,
+                             c.dyaw, c.tenHz ? 10 : 50));
+    StationaryTagScenario s;
+    if (c.tenHz) {
+      s.odomPeriodUs = 100'000;
+      s.visionEvery = 1;
+      s.latencyUs = 50'000;
+    }
+    s.Reset(c.dx, c.dy, c.dyaw);
+    s.Run(10);
+    EXPECT_LT(TransError(s.Estimate(), s.truth), 0.15);
+    EXPECT_LT(RotError(s.Estimate(), s.truth), 0.07);
+  }
+}
+
+// A start 1.5 m off ends 9-10 cm off after 10 s of perfect vision, and most
+// of that is the right answer for this data: the batch optimum is itself
+// 8-9 cm off. The prior is 1.5 sigma wrong, and one tag at 10 px barely sees
+// a sideways shift paired with the yaw that keeps the tag centred. The
+// smoother stops ~3 cm short of the optimum because states within
+// kRelinearizeThreshold of their linearization point are not relinearized
+// before they are marginalized; a threshold of 0.01 closes that gap but
+// breaks RejectsPersistentWrongTag.
+TEST(LocalizerTest, LargeOffsetNearBatchOptimum) {
+  for (const double dyaw : {0.0, 0.2}) {
+    SCOPED_TRACE(std::format("yaw offset {} rad", dyaw));
+    StationaryTagScenario s;
+    s.Reset(0, 1.5, dyaw);
+    s.Run(10);
+    const Pose3 optimum = s.localizer.BatchOptimum(s.truth);
+    EXPECT_GT(TransError(optimum, s.truth), 0.05);
+    EXPECT_LT(TransError(s.Estimate(), optimum), 0.04);
+    EXPECT_LT(RotError(s.Estimate(), optimum), 0.02);
+  }
+
+  // With 1 px corners vision outweighs the prior and both land on truth
+  StationaryTagScenario s;
+  s.pixelSigma = 1.0;
+  s.Reset(0, 1.5, 0.2);
+  s.Run(10);
+  EXPECT_LT(TransError(s.Estimate(), s.truth), 0.001);
+}
+
+// The node optimizes once per input wake (#18), so when input stops the last
+// pass's estimate is what stays published. Right after a Reset, when the
+// steps are large, it should already be converged: more passes over the same
+// factors must not move it. Before, a first frame left it 36 cm short.
+TEST(LocalizerTest, RefinesAfterInputStops) {
+  for (const int frames : {1, 2, 3}) {
+    SCOPED_TRACE(std::format("{} frames", frames));
+    StationaryTagScenario s;
+    s.Reset(0, 1.0, 0.3);
+    s.Run(frames * 0.1);
+    const Pose3 published = s.Estimate();
+    for (int i = 0; i < 30; i++)
+      s.localizer.Optimize();
+    EXPECT_LT(TransError(published, s.Estimate()), 0.01);
+    EXPECT_LT(RotError(published, s.Estimate()), 0.005);
+  }
+}
+
+// One frame in three reports neighbouring tag 9's corners as tag 10, 4 m out
+// at the shipped 10 px. Each wrong frame is weighted against an estimate that
+// is still right, so it gets almost no weight; relinearizing on every 1 cm of
+// movement (threshold 0.01) reweights them back in and ends 2.3 m off.
+TEST(LocalizerTest, RejectsPersistentWrongTag) {
+  const Pose3 bodyPcamera{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0),
+                          Point3{0.5, 0, 0.5}};
+  const Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  const auto pixelNoise = noiseModel::Isotropic::Sigma(2, 10.0);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.0087), Vector3::Constant(0.004);
+  const auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+
+  const Pose3 truth{Rot3(), Point3{7.7, 4.0, 0}};
+  PinholeCamera<Cal3_S2> camera(truth.compose(bodyPcamera), K);
+  auto project = [&](int tag) {
+    const auto worldPcorners = TagModel::WorldToCorners(tag).value();
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners)
+      corners.push_back(camera.project(c));
+    return corners;
+  };
+
+  Localizer localizer;
+  localizer.Reset(truth, noiseModel::Isotropic::Sigma(6, 1.0), 1);
+  localizer.Optimize();
+  int frame = 0;
+  for (uint64_t t = 20'000; t <= 6'000'000; t += 20'000) {
+    localizer.AddOdometry({t, Pose3(), odomNoise});
+    if (t % 100'000 == 0) {
+      frame++;
+      ASSERT_TRUE(
+          localizer.AddTagObservation({t, 10, project(frame % 3 == 0 ? 9 : 10),
+                                       Cal3_S2_(K), bodyPcamera, pixelNoise}));
+    }
+    localizer.Optimize();
+  }
+
+  const Pose3 est = localizer.GetLatestWorldToBody();
+  EXPECT_LT(TransError(est, truth), 0.1);
+  EXPECT_LT(RotError(est, truth), 0.1);
 }

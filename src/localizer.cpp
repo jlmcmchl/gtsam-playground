@@ -36,6 +36,21 @@ constexpr int NUM_CORNERS = 4;
 // ponytail: fixed; make it config if a robot needs a longer vision delay.
 constexpr double kSmootherLagUs = 5e6;
 
+// iSAM2 relinearizes a state once its pending step exceeds this (rad or m).
+// Cauchy weights only change when a factor is relinearized, so this is also
+// how far the estimate must move before frames are reweighted.
+constexpr double kRelinearizeThreshold = 0.1;
+// After a Reset the estimate may be metres off, and frames weighted against
+// it get almost no weight. Relinearize on every update (plus extra updates
+// per pass) until this many frames are in and the estimate has settled;
+// checking only every 10th update locked in a guess 1.5 m / 0.2 rad off
+// (#44). Not always: reweighting that often also reweights a consistent
+// wrong-ID tag back in (RejectsPersistentWrongTag), and a threshold of 0.01
+// does the same (2.3 m off there).
+constexpr int kConvergeFrames = 20;
+constexpr int kMaxExtraUpdates = 3;
+constexpr size_t kRelinearizeSkip = 10; // iSAM2 default, once converged
+
 Localizer::Localizer() {
   IncrementalFixedLagSmootherParams parameters;
   parameters.isam2.findUnusedFactorSlots = true;
@@ -43,6 +58,8 @@ Localizer::Localizer() {
   // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
   // it then pulls into the root). Keep the old ordering.
   parameters.newestKeysLast = false;
+  parameters.isam2.relinearizeThreshold = kRelinearizeThreshold;
+  parameters.isam2.relinearizeSkip = kRelinearizeSkip;
   parameters.isam2.print();
 
   smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
@@ -66,6 +83,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
   factorsToRemove.clear();
   odomDeltaInto.clear();
   warnedSnapping = false;
+  framesSinceReset = 0;
+  converging = true;
 
   graph.addPrior(currStateIdx, wTr, noise);
   currentEstimate.insert(currStateIdx, wTr);
@@ -189,10 +208,9 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   // whitened sigmas leaves vision correcting a few sigma of odometry drift at
   // nearly full weight; Huber still let wrong frames drag the pose tens of
   // cm, and k = 1 slowed drift correction. Weights are set when a factor is
-  // linearized, normally on insertion at the current estimate, so the
-  // default iSAM2 relinearization is enough.
-  // ponytail: one fixed k. An estimate tens of sigma off (bad initial guess)
-  // gets weak vision until it closes in; make k config if that bites.
+  // linearized, normally on insertion at the current estimate; see
+  // kConvergeFrames for after a Reset, when the estimate may be far off.
+  // ponytail: one fixed k; make it config if that bites.
   const auto cornerNoise = noiseModel::Robust::Create(
       noiseModel::mEstimator::Cauchy::Create(3.0), cameraNoise);
 
@@ -205,11 +223,26 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 
     graph.addExpressionFactor(prediction, measurement, cornerNoise);
   }
+  framesSinceReset++;
   return true;
 }
 
 void Localizer::Optimize() {
+  // iSAM2 keeps its params private; this one is only read per update.
+  const_cast<ISAM2Params &>(smootherISAM2.getISAM2().params()).relinearizeSkip =
+      converging ? 1 : kRelinearizeSkip;
+
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
+
+  if (converging) {
+    // iSAM2 takes one Gauss-Newton step per update and relinearizes at the
+    // start of the next. The node runs one pass per input, so finish the
+    // step now rather than leave it published until more input arrives
+    // (#49).
+    for (int i = 0; i < kMaxExtraUpdates && RelinearizationPending(); i++)
+      smootherISAM2.update();
+    converging = framesSinceReset < kConvergeFrames || RelinearizationPending();
+  }
 
   // reset the graph; isam wants to be fed factors to be -added-
   graph.resize(0);
@@ -227,6 +260,13 @@ void Localizer::Optimize() {
   // And grab the estimate of only the latest pose (maximize laziness)
   // Cache for use with FK prediction when adding odom factors
   wTb_latest = smootherISAM2.calculateEstimate<Pose3>(currStateIdx);
+}
+
+bool Localizer::RelinearizationPending() const {
+  for (const auto &[key, step] : smootherISAM2.getDelta())
+    if (step.lpNorm<Eigen::Infinity>() >= kRelinearizeThreshold)
+      return true;
+  return false;
 }
 
 Matrix Localizer::GetLatestMarginals() const {
