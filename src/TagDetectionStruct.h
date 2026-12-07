@@ -39,6 +39,13 @@ template <> struct WPILIB_DLLEXPORT wpi::util::Struct<TagDetection> {
            "cx3;double cy3;double cx4;double cy4";
   }
 
+  // MSVC /O2 (seen on 14.43 and 14.52) miscompiles this when inlined into
+  // StructArraySubscriber::ReadQueue: it builds each corner from the x load
+  // alone (unpcklpd), so every corner comes out as {x, x}. Keep it out of
+  // line there.
+#ifdef _MSC_VER
+  __declspec(noinline)
+#endif
   static TagDetection Unpack(std::span<const uint8_t> data) {
     return TagDetection{
         wpi::util::UnpackStruct<int32_t, 0>(data),

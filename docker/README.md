@@ -24,7 +24,7 @@ Builds an arm64 container for native builds. Builds OpenCV from source per READM
 # Build the image (on arm64 host, or with buildx for emulation)
 docker build -f docker/Dockerfile.arm64 -t gtsam-playground:arm64 .
 
-# Build gtsam-playground
+# Build gtsam-playground and run localizer_test (a failing test stops the export)
 docker run --rm -v "$(pwd):/workspace/gtsam-playground" gtsam-playground:arm64
 
 # Run gtsam-node (uses project CWD so test/resources/simulator.json resolves)

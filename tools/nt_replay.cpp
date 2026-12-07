@@ -22,13 +22,15 @@
  * SOFTWARE.
  */
 
-// Replays gtsam-node's inputs from a sim wpilog over NT in real time, as an NT
-// server, and records the node's outputs. See sim/README.md.
+// Replays gtsam-node's inputs from a sim wpilog, or a robot log taken with
+// gtsam-recorder, over NT in real time, as an NT server, and records the
+// node's outputs. See sim/README.md and tools/README.md.
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <print>
@@ -131,6 +133,9 @@ int main(int argc, char **argv) {
   std::vector<Rec> recs;
   std::map<std::string, std::map<int64_t, int64_t>> photon; // cam -> cap->t
   std::vector<int64_t> odomTimes;
+  // gtsam-recorder logs: topic -> stamp (us: wpilog stores us, so a record's
+  // own timestamp has lost the ns the int64 kept) -> arrival times, in order
+  std::map<std::string, std::map<int64_t, std::deque<int64_t>>> measured;
   std::vector<std::tuple<std::string, std::string, std::string>> schemas;
   for (const auto &r : reader) {
     if (r.IsStart()) {
@@ -146,6 +151,13 @@ int main(int argc, char **argv) {
     if (it == entries.end())
       continue;
     const auto &name = it->second.name;
+    if (name.starts_with("NTarrival:") && it->second.type == "int64") {
+      int64_t stamp;
+      if (r.GetInteger(&stamp)) {
+        measured[name.substr(10)][stamp / 1000].push_back(r.GetTimestamp());
+      }
+      continue;
+    }
     if (name.starts_with("NT:/photonvision/") && name.ends_with("/rawBytes") &&
         r.GetSize() >= 16) {
       // PhotonPipelineMetadata starts with int64 sequenceID, captureTimestamp
@@ -177,16 +189,28 @@ int main(int argc, char **argv) {
   // with its capture time, in the first robot tick after photon published its
   // result, right after that tick's odometry. So a frame arrived with the
   // first odom_twist after its photonvision/<cam>/rawBytes record.
+  // A gtsam-recorder log measured the arrivals instead; use those when present.
   std::sort(odomTimes.begin(), odomTimes.end());
-  int matched = 0, unmatched = 0;
+  int matched = 0, unmatched = 0, fromRecorder = 0;
   for (auto &r : recs) {
     const auto &name = entries[r.entry].name;
     const auto rest = name.substr(inPrefix.size());
     const auto slash = rest.find("/input/");
+    if (slash != std::string::npos && slash != 0) {
+      r.rank = 1;
+    }
+    if (auto m = measured.find(name.substr(3)); m != measured.end()) {
+      if (auto a = m->second.find(r.stamp / 1000);
+          a != m->second.end() && !a->second.empty()) {
+        r.arrival = a->second.front();
+        a->second.pop_front();
+        ++fromRecorder;
+        continue;
+      }
+    }
     if (slash == std::string::npos || slash == 0) {
       continue; // root input: arrived when stamped
     }
-    r.rank = 1;
     const auto &caps = photon[rest.substr(0, slash)];
     // fpgaToNt() rounds through a double; allow a few us of slop
     auto c = caps.lower_bound(r.stamp - 5000);
@@ -208,9 +232,9 @@ int main(int argc, char **argv) {
     return std::tie(a.arrival, a.rank, a.stamp) <
            std::tie(b.arrival, b.rank, b.stamp);
   });
-  std::println("{} records, camera frames matched to photon results: {} "
-               "(unmatched, +80 ms: {})",
-               recs.size(), matched, unmatched);
+  std::println("{} records, measured arrivals: {}, camera frames matched to "
+               "photon results: {} (unmatched, +80 ms: {})",
+               recs.size(), fromRecorder, matched, unmatched);
 
   for (size_t i = 0; i < 8 && getenv("DBG"); ++i)
     std::println("{} {} {}", entries[recs[i].entry].name,
