@@ -42,6 +42,18 @@
 #include "gtsam/slam/expressions.h"
 #include "gtsam_utils.h"
 
+// IncrementalFixedLagSmoother that has iSAM2 eliminate keys in time order:
+// oldest first, newest last. See TimeOrderedSmoother::update.
+class TimeOrderedSmoother : public gtsam::IncrementalFixedLagSmoother {
+public:
+  using IncrementalFixedLagSmoother::IncrementalFixedLagSmoother;
+  // Hides (not overrides) the base update; call it on this type.
+  Result update(const gtsam::NonlinearFactorGraph &newFactors,
+                const gtsam::Values &newTheta,
+                const KeyTimestampMap &timestamps,
+                const gtsam::FactorIndices &factorsToRemove);
+};
+
 class Localizer {
   using Key = gtsam::Key;
   using SmartFactor = gtsam::SmartProjectionPoseFactor<gtsam::Cal3_S2>;
@@ -102,7 +114,7 @@ protected:
 
   // ISAM-backed fixed-lag smoother. Will marginalize out states older then a
   // given lag.
-  gtsam::IncrementalFixedLagSmoother smootherISAM2;
+  TimeOrderedSmoother smootherISAM2;
 
   // Current "tip" world->body estimate
   gtsam::Pose3 wTb_latest;

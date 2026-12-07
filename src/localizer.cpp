@@ -56,6 +56,65 @@ static Pose3 ScaleTranslation(const Pose3 &delta, double s,
   return Pose3(delta.rotation(), s * delta.translation());
 }
 
+FixedLagSmoother::Result
+TimeOrderedSmoother::update(const NonlinearFactorGraph &newFactors,
+                            const Values &newTheta,
+                            const KeyTimestampMap &timestamps,
+                            const FactorIndices &factorsToRemove) {
+  // The base smoother orders the keys iSAM2 re-eliminates as "expiring keys
+  // first, the rest by COLAMD" (or, with newestKeysLast, "new factors' keys
+  // last"). Either way COLAMD is free to eliminate a newer key before an
+  // older one. Then a new state can land below its predecessor in the Bayes
+  // tree, so every update re-eliminates the chain up to the root, or the
+  // oldest state ends up above newer ones and is no leaf when it expires, so
+  // the marginalization re-eliminates its whole subtree (up to the window).
+  // The scale key, joined to its second's ~50 states, made COLAMD do both
+  // far more often (#19: loop median +47%, p99 2x on the RUBIK Pi).
+  //
+  // So constrain every key to its own timestamp: one group per distinct
+  // time, oldest first. Each scale key is stamped with its newest state and
+  // is eliminated right after it. The tree is then a chain in time: the
+  // oldest key is always a leaf, the newest is in the root, and an update
+  // re-eliminates only from the oldest key it touches (a late camera frame,
+  // a relinearized state) to the newest.
+  //
+  // iSAM2 keeps only the groups of the keys it re-eliminates, so the labels
+  // have gaps; Ordering::ColamdConstrained compacts them since borglab/gtsam
+  // de0df86df (in our pinned develop, not in 4.3.0, where gaps past the key
+  // count overrun CCOLAMD).
+  // ponytail: a copy of the core of the base update (GTSAM develop
+  // 2026-12-02) without its pending-value, retain/release and validation
+  // handling, none of which the localizer uses: every key it stamps comes
+  // with a factor.
+  updateKeyTimestampMap(timestamps);
+  const KeyVector expiring =
+      findKeysBefore(getCurrentTimestamp() - smootherLag_);
+
+  FastMap<Key, int> groups;
+  int group = 0;
+  double lastTime = -1;
+  for (const auto &[time, key] : timestampKeyMap_) {
+    if (time != lastTime) {
+      ++group;
+      lastTime = time;
+    }
+    groups[key] = group;
+  }
+  for (Key key : expiring)
+    groups[key] = 0;
+
+  // Normally empty now; kept so a non-leaf expiring key is still handled.
+  const auto additional =
+      BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
+          isam_, expiring);
+  isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
+                             KeyList(additional.begin(), additional.end()));
+  if (!expiring.empty())
+    isam_.marginalizeLeaves(FastList<Key>(expiring.begin(), expiring.end()));
+  eraseKeyTimestampMap(expiring);
+  return Result();
+}
+
 Localizer::Localizer() {
   IncrementalFixedLagSmootherParams parameters;
   // parameters.isam2.relinearizeThreshold = 0.01;
@@ -63,9 +122,7 @@ Localizer::Localizer() {
   // parameters.isam2.cacheLinearizedFactors = false;
   // parameters.isam2.enableDetailedResults = true;
   parameters.isam2.findUnusedFactorSlots = true;
-  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
-  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
-  // it then pulls into the root). Keep the old ordering.
+  // Unused: TimeOrderedSmoother sets the whole ordering itself.
   parameters.newestKeysLast = false;
   parameters.isam2.print();
 
@@ -73,7 +130,7 @@ Localizer::Localizer() {
   // precision issues
   double lag = 5 * 1e6;
   // double lag = 2;
-  smootherISAM2 = IncrementalFixedLagSmoother(lag, parameters);
+  smootherISAM2 = TimeOrderedSmoother(lag, parameters);
 
   // // And make sure to call optimize first to get values
   // TODO i killed maybe needed, idk
@@ -89,8 +146,8 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   // smootherParams(), not params(): params() is only the iSAM2 part and would
   // silently restore newestKeysLast = true.
-  smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.smootherParams());
+  smootherISAM2 = TimeOrderedSmoother(smootherISAM2.smootherLag(),
+                                      smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();

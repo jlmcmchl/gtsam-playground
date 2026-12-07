@@ -305,7 +305,10 @@ TEST(LocalizerTest, LearnsOdometryScale) {
 
 // The scale key joins ~50 states. Once the smoother starts marginalizing, an
 // update must still only re-eliminate the top of the Bayes tree, not the
-// whole 5 s window (that made #19's loop ~7x slower).
+// whole 5 s window (that made #19's loop ~7x slower). Frames arrive 70 ms
+// late, as on a robot: they hit states a few steps back, which is what let
+// COLAMD put an old state above newer ones (big re-eliminations when it
+// expired) with newestKeysLast.
 TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
   struct Probe : Localizer {
     size_t Reeliminated() const {
@@ -323,23 +326,28 @@ TEST(LocalizerTest, ScaleKeepsUpdatesIncremental) {
     return Pose3(Rot3(), Point3{6 + std::sin(0.5 * t * 1e-6), 4, 0});
   };
   const auto worldPcorners = TagModel::WorldToCorners(10).value();
+  constexpr uint64_t kLatencyUs = 70'000;
 
   Probe localizer;
   localizer.Reset(truth(0), noiseModel::Isotropic::Sigma(6, 0.1), 1);
-  for (uint64_t t = 20'000; t <= 8'000'000; t += 20'000) {
+  size_t worst = 0;
+  for (uint64_t t = 20'000; t <= 12'000'000; t += 20'000) {
     localizer.AddOdometry({t, truth(t - 20'000).between(truth(t)), odomNoise});
-    if (t % 100'000 == 0) {
-      PinholeCamera<Cal3_S2> camera(truth(t - 10'000).compose(bodyPcamera), K);
+    // a frame every 60 ms, taken kLatencyUs before it arrives
+    if (t % 60'000 == 0 && t > kLatencyUs) {
+      const uint64_t shot = t - kLatencyUs;
+      PinholeCamera<Cal3_S2> camera(truth(shot).compose(bodyPcamera), K);
       std::vector<Point2> corners;
       for (const Point3 &c : worldPcorners)
         corners.push_back(camera.project(c));
-      localizer.AddTagObservation({t - 10'000, 10, corners, Cal3_S2_(K),
+      localizer.AddTagObservation({shot, 10, corners, Cal3_S2_(K),
                                    bodyPcamera,
                                    noiseModel::Isotropic::Sigma(2, 1.0)});
     }
     localizer.Optimize();
     // past the 5 s lag the window holds ~255 variables
     if (t > 6'000'000)
-      ASSERT_LT(localizer.Reeliminated(), 30u) << "at t = " << t;
+      worst = std::max(worst, localizer.Reeliminated());
   }
+  EXPECT_LT(worst, 20u);
 }
