@@ -6,6 +6,7 @@ on:
     paths:
       - 'docker/**'
       - 'src/**'
+      - 'test/**'
       - 'CMakeLists.txt'
       - '.github/workflows/docker-arm64.yml'
   pull_request:
@@ -19,16 +20,16 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # The OpenCV-from-source layer comes before the build script COPY, so it
       # is reused from the GHA cache unless the Dockerfile's apt/OpenCV steps change.
       - name: Build Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile.arm64
@@ -44,7 +45,7 @@ jobs:
             gtsam-playground:arm64
 
       - name: Upload export artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gtsam-playground-arm64-native-export
           path: export/
