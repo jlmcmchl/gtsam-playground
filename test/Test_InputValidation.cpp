@@ -86,10 +86,10 @@ TEST(InputValidationTest, OdomListenerDropsNonFiniteTwist) {
   EXPECT_EQ(listener.Rejected(), 0u);
 }
 
-// A finite but impossible step (a units bug, a wheel encoder glitch) doesn't
-// throw: without a bound it is published and becomes the reset seed.
-TEST(InputValidationTest, OdomListenerDropsImpossibleStep) {
-  const auto c = ConfigAt("/validate_odom_bound");
+// Finite steps pass through however large they are: judging what motion is
+// plausible is the robot's job, not the node's.
+TEST(InputValidationTest, OdomListenerAcceptsLargeFiniteStep) {
+  const auto c = ConfigAt("/validate_odom_large");
   OdomListener listener{c};
   auto pub = wpi::nt::NetworkTableInstance::GetDefault()
                  .GetStructTopic<wpi::math::Twist3d>(c.rootTableName +
@@ -100,9 +100,8 @@ TEST(InputValidationTest, OdomListenerDropsImpossibleStep) {
   pub.Set(Twist(0.1, 0.1), 3000);
 
   const auto obs = listener.Update();
-  ASSERT_EQ(obs.size(), 1u);
-  EXPECT_EQ(obs[0].timeUs, 3u);
-  EXPECT_EQ(listener.Rejected(), 2u);
+  ASSERT_EQ(obs.size(), 3u);
+  EXPECT_EQ(listener.Rejected(), 0u);
 }
 
 // Corners go straight into factors; NaN ones make ISAM2 throw. (The NT struct

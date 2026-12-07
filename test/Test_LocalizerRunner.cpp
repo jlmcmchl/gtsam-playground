@@ -23,6 +23,7 @@
  */
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -193,7 +194,8 @@ TEST(LocalizerRunnerTest, BadInputIsFlaggedNotFused) {
   EXPECT_FALSE(issueSub.Get());
 
   // Nothing usable arrived: nothing to optimize, but the drop is flagged
-  EXPECT_FALSE(step(wpi::units::meter_t{1e200}));
+  EXPECT_FALSE(
+      step(wpi::units::meter_t{std::numeric_limits<double>::infinity()}));
   EXPECT_TRUE(issueSub.Get());
   EXPECT_FALSE(step(wpi::units::meter_t{std::nan("")}));
   EXPECT_TRUE(issueSub.Get());
