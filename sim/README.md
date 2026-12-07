@@ -2,7 +2,8 @@
 
 A headless WPILib 2027 robot sim (swerve drive, two simulated PhotonVision cameras) that feeds
 gtsam-node over NT and logs truth, the WPILib pose estimator and gtsam's estimate for comparison.
-Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the model and results.
+Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the model and results
+and `FINDINGS.md` for a summary.
 
 ## Requirements
 - WPILib 2027.0.0-alpha-8 installed under `~/wpilib/2027_alpha7` (its JDK is used by default).
@@ -19,6 +20,7 @@ Odometry error sources are switched with `SIM_NOISE`; see `CHECKLIST.md` for the
 ./run_matrix.sh logs/matrix                     # every scenario x noise setting
 SCENARIOS=MIXED NOISES="none wear" JOBS=6 SIM_SPEED=2 ./run_matrix.sh logs/quick
 SIM_VISION=limited ./run_matrix.sh logs/limited # one camera, 20 ft, hub tags only
+SIM_BLACKOUT=3/3 ./run_matrix.sh logs/blackout  # 3 s vision, 3 s none, repeating
 SIM_CAMERAS=3538 ./run_matrix.sh logs/3538     # 3538's 2026 robot: 4 cameras, 1280x800 (gtsam_sim_3538.json)
 ./build_report.py logs/matrix                   # logs/matrix/report.html
 ```
