@@ -60,9 +60,7 @@ OdomListener::OdomListener(LocalizerConfig config)
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),
-      config(config), priorNoise(noiseModel::Diagonal::Sigmas(
-                          // initial guess stdev: rad,rad,rad,m, m, m
-                          (Vector(6) << 1, 1, 1, 1, 1, 1).finished())) {}
+      config(config) {}
 
 std::vector<OdometryObservation> OdomListener::Update() {
   const auto odom = odomSub.ReadQueue();

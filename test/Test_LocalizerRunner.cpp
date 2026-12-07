@@ -30,6 +30,7 @@
 #include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
+#include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
 
 #include "localizer_runner.h"
@@ -134,4 +135,45 @@ TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
   EXPECT_EQ(pose.time, t + 999);
   // 5 steps before the failure, the failed step is dropped, 5 after
   EXPECT_NEAR(pose.value.X().value(), 0.10, 1e-3);
+}
+
+// optimized_traj carries every state in the smoother window for plotting. It
+// is ~250 poses (~14 KB), so it's throttled to 5 Hz of robot time rather than
+// sent with every optimized_pose.
+TEST(LocalizerRunnerTest, PublishesThrottledTrajectory) {
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  const std::string root = "/runner_traj_test";
+
+  LocalizerConfig config;
+  config.rootTableName = root;
+  config.rotNoise = {0.01, 0.01, 0.01};
+  config.transNoise = {0.01, 0.01, 0.01};
+  LocalizerRunner runner(config);
+
+  auto trajSub = inst.GetStructArrayTopic<wpi::math::Pose3d>(
+                         root + "/output/optimized_traj")
+                     .Subscribe({}, {.pollStorage = 20});
+  auto prior =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
+          .Publish();
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
+
+  prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
+  // 25 steps of 1 cm over 0.5 s
+  for (int64_t t = 1'020'000'000; t <= 1'500'000'000; t += 20'000'000) {
+    odom.Set(wpi::math::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+    ASSERT_TRUE(runner.Update());
+  }
+
+  const auto trajs = trajSub.ReadQueue();
+  // at 1.02, 1.22 and 1.42 s
+  ASSERT_EQ(trajs.size(), 3u);
+  EXPECT_EQ(trajs.back().time, 1'420'000'000 + 999);
+  // the prior's state plus the 21 odometry states up to 1.42 s, oldest first
+  const auto &traj = trajs.back().value;
+  ASSERT_EQ(traj.size(), 22u);
+  EXPECT_NEAR(traj.front().X().value(), 0.0, 1e-3);
+  EXPECT_NEAR(traj.back().X().value(), 0.21, 1e-3);
 }
