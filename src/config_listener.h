@@ -41,7 +41,11 @@ public:
   std::optional<std::vector<wpi::fields::FieldTag>> NewTagLayout();
   std::optional<Timestamped<Pose3WithNoise>> NewPosePrior();
 
+  // Priors the last NewPosePrior() call dropped as unusable
+  size_t Rejected() const { return rejected; }
+
 private:
+  size_t rejected = 0;
   wpi::nt::StringSubscriber layoutSub;
   wpi::nt::StructSubscriber<wpi::math::Pose3d> initialGuessSub;
 };

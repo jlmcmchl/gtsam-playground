@@ -4,7 +4,8 @@
 #
 #   scripts/arm64.sh setup    # once: WPILib trixie toolchain + static OpenCV into $CROSS_DIR
 #   scripts/arm64.sh build    # cross-build into build-arm64/
-#   scripts/arm64.sh deploy   # build, then copy a stripped binary + configs to the box
+#   scripts/arm64.sh deploy   # build, then copy stripped gtsam-node + gtsam-recorder, configs
+#                             # and a VERSION file (git describe) to the box
 #   scripts/arm64.sh run [config.json]
 #                             # deploy, then run on the box in the foreground (Ctrl-C stops it).
 #                             # Default config: sim/gtsam_sim.json with ntServerURI rewritten
@@ -62,7 +63,7 @@ build() {
       -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DCMAKE_FIND_ROOT_PATH="$CROSS_DIR/prefix" \
       -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold"
   fi
-  ninja -C "$BUILD_DIR" -j"$JOBS" gtsam-node
+  ninja -C "$BUILD_DIR" -j"$JOBS" gtsam-node gtsam-recorder
 }
 
 deploy() {
@@ -71,6 +72,9 @@ deploy() {
   local staged=$BUILD_DIR/deploy
   mkdir -p "$staged"
   "$STRIP" -o "$staged/gtsam-node" "$BUILD_DIR/bin/gtsam-node"
+  "$STRIP" -o "$staged/gtsam-recorder" "$BUILD_DIR/bin/gtsam-recorder"
+  # gtsam-recorder.service attaches this to every log, to match a run to its build
+  git -C "$REPO" describe --always --dirty --abbrev=12 > "$staged/VERSION"
   cp "$REPO"/sim/gtsam_sim*.json "$REPO"/3538_*.json "$staged/"
   "${SSH[@]}" "$TARGET" "mkdir -p $REMOTE_DIR"
   rsync -az --info=stats0 -e "${SSH[*]}" "$staged/" "$TARGET:$REMOTE_DIR/"

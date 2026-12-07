@@ -8,8 +8,10 @@ import csv
 import statistics as st
 import sys
 
+from analyze import BLACKOUT_COLS
+
 EST = [("odom_only", "odometry alone"), ("wpilib_est", "WPILib estimator"), ("gtsam", "gtsam")]
-NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam", "outlier"]
+NOISES = ["none", "gyro", "wheel", "wear", "azimuth", "carpet+", "carpet-", "quant", "all", "cam", "outlier", "slip", "collision"]
 SCENARIOS = ["straight", "strafe", "spin", "stationary", "square", "mixed"]
 COLS = [("pos_rms_cm", "rms cm"), ("pos_max_cm", "max cm"), ("hdg_max_deg", "hdg max°")]
 
@@ -30,12 +32,16 @@ for sc, nz, _ in d:
         SCENARIOS.append(sc)
     if nz not in NOISES:
         NOISES.append(nz)
+# Blackout sweeps (SIM_BLACKOUT) also get the blackout columns (see analyze.py)
+if any(r.get(BLACKOUT_COLS[0]) for rows in d.values() for r in rows):
+    COLS += [(c, c.removesuffix("_cm").removesuffix("_deg").replace("_", " ")
+              + (" deg" if c.endswith("_deg") else " cm")) for c in BLACKOUT_COLS]
 if skipped:
     print(f"WARNING: skipped {len(skipped)} rows with no samples: " + ", ".join(skipped), file=sys.stderr)
 
 
 def cell(rows, col):
-    xs = [float(r[col]) for r in rows]
+    xs = [float(r[col]) for r in rows if r.get(col)]
     if not xs:
         return "-"
     short = f" ({len(xs)}/{len(seeds)} seeds)" if len(xs) < len(seeds) else ""

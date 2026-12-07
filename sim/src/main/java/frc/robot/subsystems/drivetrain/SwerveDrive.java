@@ -32,6 +32,7 @@ import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -237,6 +238,7 @@ public class SwerveDrive {
             trueYawUnwrapped = pose.getRotation().getRadians();
             gyroErrorRad = 0;
             lastTruePose = pose;
+            noise.resetContact();
         }
         lastOdomPositions = getModulePositions();
         lastOdomGyro = getGyroYaw();
@@ -358,6 +360,20 @@ public class SwerveDrive {
                         new Pose2d(p.getTranslation().plus(extra), p.getRotation()), true);
             }
         }
+        // Yaw that slip and collisions add on top of the wheels' omega, for the gyro rate below
+        double contactYaw = 0;
+        if (noise.slip || noise.collision) {
+            var p = swerveDriveSim.getPose();
+            var moduleStates = swerveDriveSim.getModuleStates();
+            var v = kinematics.toChassisVelocities(moduleStates);
+            var wheelVel = new Translation2d(v.vx, v.vy).rotateBy(p.getRotation());
+            double wheelSpeed = 0;
+            for (var m : moduleStates) wheelSpeed = Math.max(wheelSpeed, Math.abs(m.velocity));
+            var q = noise.slip(p, wheelVel, Robot.DEFAULT_PERIOD);
+            q = noise.collide(lastTruePose, q, wheelSpeed, Robot.DEFAULT_PERIOD);
+            contactYaw = q.getRotation().minus(p.getRotation()).getRadians();
+            swerveDriveSim.reset(q, true);
+        }
         var truePose = swerveDriveSim.getPose();
         double dYaw = truePose.getRotation().minus(lastTruePose.getRotation()).getRadians();
         lastTruePose = truePose;
@@ -386,7 +402,7 @@ public class SwerveDrive {
         trueYawUnwrapped += dYaw;
         gyroErrorRad +=
                 noise.gyroScale * dYaw + noise.gyroDriftRadPerS * dt + noise.gyroArwStep(dt);
-        double omega = swerveDriveSim.getOmegaRadsPerSec();
+        double omega = swerveDriveSim.getOmegaRadsPerSec() + contactYaw / dt;
         OnboardIMUSim.setGyroRateZ(omega * (1 + noise.gyroScale));
         OnboardIMUSim.setYaw(trueYawUnwrapped + gyroErrorRad);
     }

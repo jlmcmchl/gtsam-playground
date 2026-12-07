@@ -366,6 +366,25 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   const Pose3_ worldTbody_fac(Pose3_(attachKey), &Pose3::transformPoseFrom,
                               Pose3_(lowerTobs));
 
+  // A detected tag is in front of the camera. If the current estimate puts it
+  // behind, the ID or robotTcam is wrong (or the estimate is): the projection
+  // below doesn't check cheirality, so it would mirror the tag through the
+  // camera center and fuse a nonsense fit.
+  // ponytail: an estimate off by more than ~90 deg of yaw rejects every tag
+  // and can't be pulled back by vision; the robot's prior has to be that good.
+  const Pose3 worldTattach =
+      currentEstimate.exists(attachKey)
+          ? currentEstimate.at<Pose3>(attachKey)
+          : smootherISAM2.calculateEstimate<Pose3>(attachKey);
+  const Pose3 worldTcamera = worldTattach * lowerTobs * robotTcamera;
+  for (const Point3 &worldPcorner : worldPcorners) {
+    if (worldTcamera.transformTo(worldPcorner).z() <= 0) {
+      std::println("Tag {} at {} us is behind the camera - skipping", tagID,
+                   timeUs);
+      return false;
+    }
+  }
+
   // Cauchy kernel: a corner far off its prediction (misread tag ID, glare on
   // a corner) gets almost no weight instead of pulling at full weight. k = 3
   // whitened sigmas leaves vision correcting a few sigma of odometry drift at

@@ -45,28 +45,57 @@ public class Constants {
     public static class Vision {
         public record CameraSpec(String name, Transform3d robotToCam) {}
 
+        /**
+         * SIM_CAMERAS=3538: team 3538's 2026 robot (FRC2026 beta VisionConstants): four 1280x800
+         * cameras, 92 degree diagonal FOV, no distortion. Default: the two cameras below.
+         */
+        public static final boolean k3538 = "3538".equals(System.getenv("SIM_CAMERAS"));
+
         // Front and back cameras, 30 cm up, pitched up 15 degrees
         public static final List<CameraSpec> kCameras =
-                List.of(
-                        new CameraSpec(
-                                "front",
-                                new Transform3d(
-                                        new Translation3d(0.3, 0.0, 0.3),
-                                        new Rotation3d(0, Units.degreesToRadians(-15), 0))),
-                        new CameraSpec(
-                                "back",
-                                new Transform3d(
-                                        new Translation3d(-0.3, 0.0, 0.3),
-                                        new Rotation3d(0, Units.degreesToRadians(-15), Math.PI))));
+                k3538
+                        ? List.of(
+                                cam3538("Front Left", 11.25, 8.05, -90 + 5.0),
+                                cam3538("Front Right", 8.55, -12, 180 + 5.0),
+                                cam3538("Back Right", -11.25, -8.05 + 0.25, 90 + 3.0),
+                                cam3538("Back Left", -8.55, 12, 0 + 4.0))
+                        : List.of(
+                                new CameraSpec(
+                                        "front",
+                                        new Transform3d(
+                                                new Translation3d(0.3, 0.0, 0.3),
+                                                new Rotation3d(0, Units.degreesToRadians(-15), 0))),
+                                new CameraSpec(
+                                        "back",
+                                        new Transform3d(
+                                                new Translation3d(-0.3, 0.0, 0.3),
+                                                new Rotation3d(0, Units.degreesToRadians(-15), Math.PI))));
 
-        // ~69 degree horizontal FOV with mild lens distortion, so the node's undistortion is used
-        public static final int kResWidth = 960;
-        public static final int kResHeight = 720;
+        /** 3538 mount: 28.97 in up, pitched -10 degrees (WPILib convention, as in their code). */
+        private static CameraSpec cam3538(String name, double xIn, double yIn, double yawDeg) {
+            return new CameraSpec(
+                    name,
+                    new Transform3d(
+                            new Translation3d(
+                                    Units.inchesToMeters(xIn), Units.inchesToMeters(yIn), Units.inchesToMeters(28.97)),
+                            new Rotation3d(0, Units.degreesToRadians(-10), Units.degreesToRadians(yawDeg))));
+        }
+
+        // Default: ~69 degree horizontal FOV with mild lens distortion, so the node's undistortion is used
+        public static final int kResWidth = k3538 ? 1280 : 960;
+        public static final int kResHeight = k3538 ? 800 : 720;
+        // 3538: fx = fy from the 92 degree diagonal FOV, like SimCameraProperties.setCalibration
+        private static final double kF3538 =
+                Math.hypot(1280, 800) / 2 / Math.tan(Units.degreesToRadians(92) / 2);
         public static final Matrix<N3, N3> kIntrinsics =
-                MatBuilder.fill(Nat.N3(), Nat.N3(), 700, 0, 480, 0, 700, 360, 0, 0, 1);
+                k3538
+                        ? MatBuilder.fill(Nat.N3(), Nat.N3(), kF3538, 0, 640, 0, kF3538, 400, 0, 0, 1)
+                        : MatBuilder.fill(Nat.N3(), Nat.N3(), 700, 0, 480, 0, 700, 360, 0, 0, 1);
         // OpenCV order: k1 k2 p1 p2 k3 k4 k5 k6
         public static final Matrix<N8, N1> kDistortion =
-                MatBuilder.fill(Nat.N8(), Nat.N1(), 0.05, -0.1, 0.0005, -0.0003, 0.03, 0, 0, 0);
+                k3538
+                        ? new Matrix<>(Nat.N8(), Nat.N1())
+                        : MatBuilder.fill(Nat.N8(), Nat.N1(), 0.05, -0.1, 0.0005, -0.0003, 0.03, 0, 0, 0);
 
         public static final Field kTagLayout =
                 Field.loadField(Fields.DEFAULT_FIELD);

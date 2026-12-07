@@ -31,6 +31,19 @@ cmake --build build --target gtsam-node localizer_test
 ./build/bin/localizer_test
 ```
 
+### Dependency cache
+
+Eigen, GTSAM, WPILib and googletest take nearly all of the build time. By default (not on
+Windows or in CI) the first configure builds them once and installs them into
+`~/.cache/gtsam-deps/<arch>-<key>`. After that, every checkout, worktree and branch with the
+same dependency setup reuses them, for x86 and arm64 alike, and builds only this repo's code.
+The key covers `cmake/deps.cmake` (pins and build options), the compiler, the toolchain file
+and the build type, so changing any of them builds a new copy alongside the old one.
+
+- `CMAKE_BUILD_PARALLEL_LEVEL=N` limits the jobs for that one-time build.
+- `-DGTSAM_DEPS_CACHE=OFF` builds them in-tree with FetchContent instead, as CI does.
+- `-DGTSAM_DEPS_CACHE_DIR=...` moves the cache. Delete a directory in it to rebuild that copy.
+
 ## Cross Compiling
 We need to cross-compile opencv into a prefix, then we can build the project.
 ```bash
@@ -62,6 +75,10 @@ scripts/arm64.sh setup                 # once: toolchain + static OpenCV into ~/
 scripts/arm64.sh deploy                # cross-build into build-arm64/, copy a stripped binary + configs to ~/gtsam-node
 scripts/arm64.sh run                   # deploy, then run on the box in the foreground
 ```
+
+To run the node on a robot coprocessor as a systemd service, with `gtsam-recorder` next to it
+recording its inputs for replay (see [tools/README.md](tools/README.md)), use
+`scripts/deploy.sh <host>`.
 
 `run` uses `sim/gtsam_sim.json` with `ntServerURI` set to this machine's address on the route to the box, so the node connects to a sim running here. Pass a config path to use that file instead. `TARGET` sets the SSH destination (default `photon@photonvision.local`), and `NT_SERVER` and `GTSAM_NT_PORT` set where the node connects. To run the sim against the node on the box, use the same port on both sides:
 
@@ -142,4 +159,4 @@ Publishers
 
 # Notes
 
-WPILib uses a version of Eigen from https://github.com/wpilibsuite/allwpilib/blob/main/upstream_utils/update_eigen.py#L100 SHA is 96880810295b65d77057f4a7fb83a99a590122ad
+WPILib v2027.0.0-alpha-8 vendors Eigen 5.0.1 (`tag = "5.0.1"` in [upstream_utils/eigen.py](https://github.com/wpilibsuite/allwpilib/blob/v2027.0.0-alpha-8/upstream_utils/eigen.py)). CMakeLists.txt fetches the same Eigen 5.0.1 (`bc3b39870ecb690a623a3f49149a358b95c5781d`) and builds both GTSAM and WPILib against it (`GTSAM_USE_SYSTEM_EIGEN`, `WPILIB_USE_SYSTEM_EIGEN`). When bumping WPILib, check that file and move the Eigen pin with it.
