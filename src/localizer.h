@@ -32,6 +32,7 @@
 #include <gtsam/slam/SmartProjectionPoseFactor.h>
 
 #include <map>
+#include <optional>
 #include <print>
 #include <string>
 #include <utility>
@@ -62,9 +63,6 @@ public:
 
   void Optimize();
 
-  // inline void ExportGraph(std::ostream& os) {
-  //   smootherISAM2.getFactors().saveGraph(os);
-  // }
   inline void Print(const std::string_view prefix = "") {
     std::println("{}", prefix);
     smootherISAM2.print();
@@ -101,14 +99,26 @@ protected:
   // made each marginalization re-eliminate most of the window (2.3x CPU), so
   // like a bias state it is a chain: a new key every kMountStepUs, joined to
   // the last by a near-rigid BetweenFactor, so old keys marginalize along with
-  // their poses. A changed robotTcam starts a new chain with a new prior.
+  // their poses. A changed robotTcam starts a new chain with a new prior (at
+  // most once per kMountStepUs; see MountFor()).
   struct CameraMount {
     Key key;                 // current key in the chain
     gtsam::Pose3 configured; // robotTcam the prior was anchored on
     uint64_t sinceUs;        // when key was added
+    uint64_t anchoredUs;     // when this chain started
   };
   std::map<std::string, CameraMount> cameraMounts{};
   uint64_t nextCameraKey = 0;
+
+  // The oldest robot state in the smoother, (key, time), if there is one.
+  // Mount keys (C) sort before every robot state (X) in its timestamp map.
+  std::optional<std::pair<Key, double>> OldestState() const;
+  // A new mount key, initialized to `initial` and stamped at timeUs
+  Key NewMountKey(const gtsam::Pose3 &initial, uint64_t timeUs);
+  // robot->camera for a frame from cameraName that reports robotTcam; starts
+  // or re-anchors the camera's mount chain as needed
+  gtsam::Pose3_ MountFor(const std::string &cameraName,
+                         const gtsam::Pose3 &robotTcam);
   // Whether we've logged falling back to nearest-state snapping since Reset()
   bool warnedSnapping = false;
 

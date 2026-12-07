@@ -6,7 +6,7 @@ are added to the estimator.
 
 Error sources in scope: gyro (scale, drift, random walk), per-module wheel scale,
 per-module azimuth offset, carpet nap along the field's long axis (either direction),
-encoder quantization. Out of scope: collisions, wheel slip under hard acceleration.
+encoder quantization, wheel slip under acceleration, collisions (pushes and pins).
 
 ## Setup
 - [x] Node under test has PR #1 (odom noise) and PR #2 (vision interpolation), both now merged
@@ -73,6 +73,8 @@ encoder quantization. Out of scope: collisions, wheel slip under hard accelerati
 - [x] PR #2 vision interpolation: node built with its two commits reverted (`build/bin/gtsam-node-nopr2`, nearest-state snapping), full sweep `logs/matrix4_nopr2` (180/180) and limited `logs/limited_nopr2` (90/90). Accurate odometry: 0.03-0.05 cm with vs 0.2-1.4 cm without; spin 1.35 cm / 1.3 deg -> 0.03 cm / 0.02 deg; figure-8 0.94 -> 0.04 cm. Big odometry errors dominate and the two match. Page: `logs/pr2_report.html`
 - [x] Comparison pages: `build_report.py DIR --base BASE --page pages/prN.json --out FILE` adds gtsam from BASE as a dashed fourth series
 - [x] Vision outliers (`outlier`, not in `all`): per detection sent to gtsam, 3% get a neighbouring tag's ID and 5% get one corner moved 20-60 px (70-130 and 110-240 per run). WPILib still sees clean frames. Node without a robust kernel: straight 14 cm RMS / 104 cm max, figure-8 42-62 cm RMS and one seed diverged (z 4 m, flipped) then crashed on an indeterminant system. Kernel comparison in the robust vision noise node PR
+- [x] Wheel slip (`slip`, not in `all`): wheels over-report travel by 0.15 s x the field-frame acceleration above 1.5 m/s^2 (a stand-in traction limit; the scripted scenarios peak near 2 m/s^2), along the acceleration. Same every seed (depends only on the path). Odometry alone: straight 3.5, square 3.5 (15 cm max), figure-8 32 cm RMS. gtsam 1.7 / 2.2 / 9.0 cm RMS (figure-8 45 cm max), about WPILib's; limited vision 4.5 / 4.3 / 11.5 cm RMS (figure-8 51 cm max, 10 deg heading)
+- [x] Collisions (`collision`, not in `all`, separate random stream): while moving, mean one event per 8 s; half pushes (0.1-0.3 m in 0.3 s, up to 10 deg yaw that the gyro sees), half pins (0.2-0.5 s held still while the wheels keep driving). 1-4 events per 30 s run. gtsam mean RMS / worst max (3 seeds): straight 6.6 / 74, square 2.9 / 37, figure-8 10.3 / 105 cm, heading up to 6.6 deg although the gyro is exact; WPILib 6.3 / 3.4 / 8.7 cm RMS. Limited vision: 14.6 / 10.8 / 17.0 cm RMS, figure-8 112 cm max and 26 deg heading. Node handling in the odometry slip node PR
 - [ ] Write up findings
 
 ## Open issues from the first matrix

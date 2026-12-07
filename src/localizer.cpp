@@ -31,6 +31,10 @@ using namespace gtsam;
 using symbol_shorthand::X;
 
 constexpr int NUM_CORNERS = 4;
+// States older than this (timestamps are us) are marginalized out; frames
+// older than the window are dropped.
+// ponytail: fixed; make it config if a robot needs a longer vision delay.
+constexpr double kSmootherLagUs = 5e6;
 
 // Prior on each camera's mount around the configured robotTcam: 1 deg
 // roll/pitch/yaw, 1 cm per axis (Pose3 tangent is rotation first), the size
@@ -42,11 +46,14 @@ const auto kCameraMountPrior = noiseModel::Diagonal::Sigmas(
     (Vector6() << Vector3::Constant(1.0 * M_PI / 180), Vector3::Constant(0.01))
         .finished());
 // How far the cameras' summed translation correction may stray from zero
-const auto kCameraCommonShift = noiseModel::Isotropic::Sigma(3, 0.002);
+const auto kCameraCommonShiftNoise = noiseModel::Isotropic::Sigma(3, 0.002);
 // A new mount key per camera each second, joined to the last one rigidly
 // (1e-4 rad / 0.1 mm: a constant, kept nonzero for conditioning)
 constexpr uint64_t kMountStepUs = 1'000'000;
-const auto kMountStep = noiseModel::Isotropic::Sigma(6, 1e-4);
+const auto kMountStepNoise = noiseModel::Isotropic::Sigma(6, 1e-4);
+// A reported robotTcam within this (rad / m) of the chain's anchor is the same
+// mount: float jitter in what the robot publishes doesn't start a new chain.
+constexpr double kSameMountTol = 1e-6;
 // The robot drives on the floor: hold z/roll/pitch near 0 so they can't drift
 // during vision gaps and leak into x/y/yaw. Sigmas cover field tilt, bumps and
 // carpet (~1.5 deg, 5 cm); x/y/yaw are effectively free. Tangent order is
@@ -55,9 +62,8 @@ const auto kMountStep = noiseModel::Isotropic::Sigma(6, 1e-4);
 // config if a team's frame sits off the floor or the robot climbs ramps.
 static const SharedNoiseModel kPlanarNoise = noiseModel::Diagonal::Sigmas(
     (Vector6() << 0.025, 0.025, 1e3, 1e3, 1e3, 0.05).finished());
-// States older than this are marginalized...
-constexpr double kLagUs = 5e6;
-// ...but only once the oldest is this much older, all of them at once.
+// States older than kSmootherLagUs are marginalized, but only once the
+// oldest is this much older, and then all of them at once.
 // Marginalizing one state per update, a mount key tying ~50 states together
 // left the oldest one off the Bayes tree's leaves on a third of updates, and
 // each of those re-eliminated ~100 variables (#23: median loop 1.8 ms, p90
@@ -69,21 +75,15 @@ constexpr double kLagUs = 5e6;
 constexpr double kMarginalizeEveryUs = 0.5e6;
 
 Localizer::Localizer() {
-  ISAM2Params parameters;
-  // parameters.relinearizeThreshold = 0.01;
-  // parameters.relinearizeSkip = 1;
-  // parameters.cacheLinearizedFactors = false;
-  // parameters.enableDetailedResults = true;
-  parameters.findUnusedFactorSlots = true;
-  parameters.print();
+  IncrementalFixedLagSmootherParams parameters;
+  parameters.isam2.findUnusedFactorSlots = true;
+  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
+  parameters.newestKeysLast = false;
+  parameters.isam2.print();
 
-  // TODO: make sure that timestamps in units of uS doesn't cause numerical
-  // precision issues
-  smootherISAM2 = IncrementalFixedLagSmoother(kLagUs, parameters);
-
-  // // And make sure to call optimize first to get values
-  // TODO i killed maybe needed, idk
-  // Optimize();
+  smootherISAM2 = IncrementalFixedLagSmoother(kSmootherLagUs, parameters);
 }
 
 void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
@@ -93,8 +93,10 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
+  // smootherParams(), not params(): params() is only the iSAM2 part and would
+  // silently restore newestKeysLast = true.
   smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
-                                              smootherISAM2.params());
+                                              smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();
@@ -153,10 +155,9 @@ void Localizer::AddOdometry(OdometryObservation odom) {
 
 bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   const auto &isamTimestamps = smootherISAM2.timestamps();
-  // Oldest robot state; camera mount keys (C) sort before every X key
-  const auto oldestState = isamTimestamps.lower_bound(X(0));
+  const auto oldestState = OldestState();
 
-  if (oldestState == isamTimestamps.end()) {
+  if (!oldestState) {
     // in practice, are timestamps that hit this point reusable in the future?
     // std::cerr << "No isam history yet - skipping" << std::endl;
     std::println("No isam history yet - skipping");
@@ -171,7 +172,6 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
 
   int tagID = obs.tagID;
   const Cal3_S2_ &cameraCal = obs.cameraCal;
-  const Pose3 &robotTcamera = obs.robotTcamera;
   const std::vector<Point2> &corners = obs.corners;
   const SharedNoiseModel cameraNoise = obs.cameraNoise;
   const uint64_t timeUs = obs.timeUs;
@@ -227,42 +227,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
         attachKey = upper;
     }
   }
-  // The camera's mount variable; new camera or changed robotTcam -> new
-  // chain with a prior around the configured value.
-  auto mount = cameraMounts.find(obs.camera);
-  if (mount == cameraMounts.end() ||
-      !mount->second.configured.equals(robotTcamera, 1e-9)) {
-    // 'C' sorts before every X key, out of the way of the time lookups
-    const Key camKey = Symbol('C', nextCameraKey++);
-    graph.addPrior(camKey, robotTcamera, kCameraMountPrior);
-    currentEstimate.insert(camKey, robotTcamera);
-    newTimestamps[camKey] = timeUs;
-    mount = cameraMounts
-                .insert_or_assign(obs.camera,
-                                  CameraMount{camKey, robotTcamera, timeUs})
-                .first;
-    // Moving every camera the same way in the robot frame looks like a
-    // body-frame robot offset, which biased odometry (wheel wear) also
-    // produces; left free, the mounts soak that bias up and keep it (sim
-    // MIXED wear 7.2 -> 8.1 cm RMS). Pin the summed translation correction
-    // near zero so only the cameras' relative offsets are estimated.
-    // ponytail: added once per new chain over the chains current then, and
-    // never removed. Fine for cameras that all show up at startup; with 3+
-    // cameras or a re-anchor, earlier sums stay and over-constrain a little.
-    // Track and remove the old factor if that matters.
-    if (cameraMounts.size() > 1) {
-      Point3_ sum = translation(Pose3_(camKey));
-      Point3 anchors = robotTcamera.translation();
-      for (const auto &[name, other] : cameraMounts) {
-        if (other.key == camKey)
-          continue;
-        sum = sum + translation(Pose3_(other.key));
-        anchors += other.configured.translation();
-      }
-      graph.addExpressionFactor(sum, anchors, kCameraCommonShift);
-    }
-  }
-  const Pose3_ robotTcamera_fac(mount->second.key);
+  const Pose3_ robotTcamera_fac = MountFor(obs.cameraName, obs.robotTcamera);
 
   const Pose3_ worldTbody_fac(Pose3_(attachKey), &Pose3::transformPoseFrom,
                               Pose3_(lowerTobs));
@@ -291,27 +256,73 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   return true;
 }
 
+std::optional<std::pair<Key, double>> Localizer::OldestState() const {
+  const auto &timestamps = smootherISAM2.timestamps();
+  const auto oldest = timestamps.lower_bound(X(0));
+  if (oldest == timestamps.end())
+    return std::nullopt;
+  return *oldest;
+}
+
+Key Localizer::NewMountKey(const Pose3 &initial, uint64_t timeUs) {
+  // 'C' sorts before every X key, out of the way of the time lookups
+  const Key key = Symbol('C', nextCameraKey++);
+  currentEstimate.insert(key, initial);
+  newTimestamps[key] = timeUs;
+  return key;
+}
+
+Pose3_ Localizer::MountFor(const std::string &cameraName,
+                           const Pose3 &robotTcam) {
+  const uint64_t nowUs = Symbol(currStateIdx).index();
+  auto mount = cameraMounts.find(cameraName);
+  if (mount != cameraMounts.end()) {
+    const CameraMount &m = mount->second;
+    if (m.configured.equals(robotTcam, kSameMountTol))
+      return Pose3_(m.key);
+    // A changed robotTcam starts a new chain at most once per kMountStepUs:
+    // a turret or a recalibration loop can republish it every frame, and
+    // each chain is a new variable, prior and common-shift factor. Until
+    // then, the frame goes through the current chain plus the reported
+    // change.
+    if (nowUs < m.anchoredUs + kMountStepUs)
+      return Pose3_(m.key) * Pose3_(m.configured.between(robotTcam));
+  }
+
+  // New camera or changed robotTcam: a new chain with a prior around the
+  // reported value. The old chain stops being extended and marginalizes out.
+  const Key key = NewMountKey(robotTcam, nowUs);
+  graph.addPrior(key, robotTcam, kCameraMountPrior);
+  cameraMounts.insert_or_assign(cameraName,
+                                CameraMount{key, robotTcam, nowUs, nowUs});
+  // Moving every camera the same way in the robot frame looks like a
+  // body-frame robot offset, which biased odometry (wheel wear) also
+  // produces; left free, the mounts soak that bias up and keep it (sim
+  // MIXED wear 7.2 -> 8.1 cm RMS). Pin the summed translation correction
+  // near zero so only the cameras' relative offsets are estimated.
+  // ponytail: added once per new chain over the chains current then, and
+  // never removed. Fine for cameras that all show up at startup; with 3+
+  // cameras or re-anchors (at most one per camera per kMountStepUs), earlier
+  // sums stay and over-constrain a little. Track and remove the old factor
+  // if that matters.
+  // A lone camera is left to its 1 cm prior: pinning it too changed nothing
+  // beyond seed spread in sim (one camera, STRAIGHT/MIXED/SQUARE x
+  // cam/wear/none, 3 seeds; e.g. MIXED wear 26.9 vs 27.2 cm RMS).
+  if (cameraMounts.size() > 1) {
+    Point3_ sum = translation(Pose3_(key));
+    Point3 anchors = robotTcam.translation();
+    for (const auto &[name, other] : cameraMounts) {
+      if (other.key == key)
+        continue;
+      sum = sum + translation(Pose3_(other.key));
+      anchors += other.configured.translation();
+    }
+    graph.addExpressionFactor(sum, anchors, kCameraCommonShiftNoise);
+  }
+  return Pose3_(key);
+}
+
 void Localizer::Optimize() {
-  // fmt::println("Adding {} factors!", graph.size());
-  // graph.print("New factors: ");
-  // currentEstimate.print("New estimates: ");
-
-  // {
-  //   // Cull old vision measurements. Our times are ordered by key, which
-  //   // just so happens to be X(timestamp, us)
-  //   auto MAX_AGE = 30 * 1'000'000;
-  //   auto min_time = currStateIdx - MAX_AGE;
-  //   auto min_time_it = keyToTimestamp.lower_bound(min_time);
-
-  //   // Prepare to remove all our culled factors
-  //   for (auto it = keyToTimestamp.begin(); *it < *min_time_it; it++) {
-  //     factorsToRemove.push_back(it->first);
-  //     fmt::println("removing {}, {}", it->first, it->second);
-  //   }
-  //   // And cull them from our map
-  //   keyToTimestamp.erase(keyToTimestamp.begin(), min_time_it);
-  // }
-
   // Extend each camera's mount chain, so the current key never falls out of
   // the lag window and old ones marginalize with the poses they observed.
   const uint64_t nowUs = Symbol(currStateIdx).index();
@@ -322,26 +333,25 @@ void Localizer::Optimize() {
     newTimestamps[mount.key] = nowUs;
     if (nowUs < mount.sinceUs + kMountStepUs)
       continue;
-    const Key next = Symbol('C', nextCameraKey++);
+    const Key next =
+        NewMountKey(currentEstimate.exists(mount.key)
+                        ? currentEstimate.at<Pose3>(mount.key)
+                        : smootherISAM2.calculateEstimate<Pose3>(mount.key),
+                    nowUs);
     graph.emplace_shared<BetweenFactor<Pose3>>(mount.key, next, Pose3(),
-                                               kMountStep);
-    currentEstimate.insert(
-        next, currentEstimate.exists(mount.key)
-                  ? currentEstimate.at<Pose3>(mount.key)
-                  : smootherISAM2.calculateEstimate<Pose3>(mount.key));
-    newTimestamps[next] = nowUs;
-    mount = {next, mount.configured, nowUs};
+                                               kMountStepNoise);
+    mount.key = next;
+    mount.sinceUs = nowUs;
   }
 
-  // Lag of kLagUs + kMarginalizeEveryUs marginalizes nothing; drop it to
-  // kLagUs for one update once the oldest state is that old.
-  const auto &isamStates = smootherISAM2.timestamps();
-  const auto oldestState = isamStates.lower_bound(X(0));
+  // Lag of kSmootherLagUs + kMarginalizeEveryUs marginalizes nothing; drop it
+  // to kSmootherLagUs for one update once the oldest state is that old.
+  const auto oldestState = OldestState();
   smootherISAM2.smootherLag() =
-      oldestState != isamStates.end() &&
-              oldestState->second < nowUs - kLagUs - kMarginalizeEveryUs
-          ? kLagUs
-          : kLagUs + kMarginalizeEveryUs;
+      oldestState &&
+              oldestState->second < nowUs - kSmootherLagUs - kMarginalizeEveryUs
+          ? kSmootherLagUs
+          : kSmootherLagUs + kMarginalizeEveryUs;
   smootherISAM2.update(graph, currentEstimate, newTimestamps, factorsToRemove);
 
   // reset the graph; isam wants to be fed factors to be -added-
@@ -351,9 +361,7 @@ void Localizer::Optimize() {
   factorsToRemove.clear();
 
   // Drop odometry deltas for states the smoother has marginalized out
-  const auto &isamTimestamps = smootherISAM2.timestamps();
-  if (const auto oldest = isamTimestamps.lower_bound(X(0));
-      oldest != isamTimestamps.end())
+  if (const auto oldest = OldestState())
     odomDeltaInto.erase(odomDeltaInto.begin(),
                         odomDeltaInto.lower_bound(oldest->first));
 
@@ -375,32 +383,24 @@ const std::vector<wpi::math::Pose3d> Localizer::GetPoseHistory() const {
   // Plot all history, so grab the whole estimate
   Values result = smootherISAM2.calculateEstimate();
 
-  // 5 seconds of history
-  auto start = currStateIdx - (5 * 1e6);
+  auto start = currStateIdx - kSmootherLagUs;
 
   std::vector<wpi::math::Pose3d> ret;
   ret.reserve(1000);
-  // int i = -1;
 
   for (const Values::ConstKeyValuePair &estPair : result) {
-    if (estPair.key < start)
+    // robot states only, not camera mounts
+    if (Symbol(estPair.key).chr() != Symbol(currStateIdx).chr() ||
+        estPair.key < start)
       continue;
 
-    // i++;
-    // if (i % 4 != 0) // we currently have 250 states, lets reduce it to ~62
-    //   continue;
     Pose3 est = estPair.value.cast<Pose3>();
-
-    // auto rot = est.rotation().toQuaternion();
-    // vector<double> poseEst{est.x(), est.y(), est.z(), rot.w(),
-    //                             rot.x(), rot.y(), rot.z()};
 
     ret.emplace_back(wpi::math::Translation3d{wpi::units::meter_t{est.x()},
                                               wpi::units::meter_t{est.y()},
                                               wpi::units::meter_t{est.z()}},
                      wpi::math::Rotation3d{est.rotation().matrix()});
   }
-  // fmt::println("i={}", i);
 
   return ret;
 }

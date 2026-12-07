@@ -25,7 +25,9 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <optional>
 #include <print>
+#include <string>
 #include <tuple>
 
 #include "TagModel.h"
@@ -89,7 +91,8 @@ TEST(LocalizerTest, LatencyCompensate) {
                               },
                               cal,
                               Pose3(),
-                              measurementNoise};
+                              measurementNoise,
+                              "front"};
 
   // add vision to within isam's history
   localizer.AddTagObservation(obs);
@@ -112,7 +115,8 @@ TEST(LocalizerTest, LatencyCompensate) {
          },
          cal,
          Pose3(),
-         measurementNoise};
+         measurementNoise,
+         "front"};
 
   localizer.AddTagObservation(obs);
   localizer.Optimize();
@@ -162,8 +166,8 @@ TEST(LocalizerTest, InterpolatesVisionBetweenOdometry) {
       // throws CheiralityException if the tag is behind the camera
       corners.push_back(camera.project(c));
     }
-    return CameraVisionObservation{t,           10,          corners,
-                                   Cal3_S2_(K), bodyPcamera, pixelNoise};
+    return CameraVisionObservation{
+        t, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise, "front"};
   };
 
   // 1.4 cm off from where the robot really starts. Kept small: from larger
@@ -247,8 +251,9 @@ TEST(LocalizerTest, RejectsOutlierTagObservations) {
       corners[0] += Point2(40, -30);
     if (t == 1'400'000)
       corners[2] += Point2(-30, 40);
-    ASSERT_TRUE(localizer.AddTagObservation(
-        {t - 50'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+    ASSERT_TRUE(
+        localizer.AddTagObservation({t - 50'000, 10, corners, Cal3_S2_(K),
+                                     bodyPcamera, pixelNoise, "front"}));
     localizer.Optimize();
   }
   for (int i = 0; i < 10; i++)
@@ -290,7 +295,17 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
                                    mount, pixelNoise, "front"};
   };
 
-  Localizer localizer;
+  struct Probe : Localizer {
+    // The camera's current mount key, if it is still in the smoother
+    std::optional<Pose3> Mount(const std::string &camera) const {
+      const auto mount = cameraMounts.find(camera);
+      if (mount == cameraMounts.end() ||
+          !smootherISAM2.timestamps().contains(mount->second.key))
+        return std::nullopt;
+      return smootherISAM2.calculateEstimate<Pose3>(mount->second.key);
+    }
+  };
+  Probe localizer;
   localizer.Reset(truth, noiseModel::Diagonal::Sigmas(priorSigma), 1);
   localizer.AddOdometry({100'000, Pose3(), odomNoise});
   localizer.Optimize();
@@ -300,8 +315,62 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
       ASSERT_TRUE(localizer.AddTagObservation(
           observe(t - 50'000, t < 9'000'000 ? mountA : mountB)));
     localizer.Optimize();
+    // through the gap, the chain's current key stays in the window
+    if (t == 7'900'000)
+      ASSERT_TRUE(localizer.Mount("front").has_value());
   }
 
+  const Pose3 est = localizer.GetLatestWorldToBody();
+  EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
+  const auto mount = localizer.Mount("front");
+  ASSERT_TRUE(mount.has_value());
+  EXPECT_LT((mount->translation() - mountB.translation()).norm(), 0.005);
+}
+
+// A robotTcam that changes every frame (a turret, or a publisher whose value
+// jitters) must not start a new mount chain per frame: each one is a new
+// variable with its own prior and, with two cameras, a common-shift factor.
+// Stationary robot, two cameras at 25 Hz; the front one's reported (and
+// true) mount swings +-0.6 deg in yaw.
+TEST(LocalizerTest, ChangingRobotTcamDoesNotRestartChainEveryFrame) {
+  struct Probe : Localizer {
+    int MountKeys() const {
+      int n = 0;
+      for (const auto &[key, t] : smootherISAM2.timestamps())
+        n += Symbol(key).chr() == 'C';
+      return n;
+    }
+  };
+  const Pose3 front{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.5, 0, 0.5}};
+  const Pose3 back{Rot3(0, 0, 1, -1, 0, 0, 0, -1, 0), Point3{0.3, 0.2, 0.5}};
+  Cal3_S2 K(1000, 1000, 0, 960 / 2, 720 / 2);
+  Vector6 odomSigma;
+  odomSigma << Vector3::Constant(0.001), Vector3::Constant(0.004);
+  auto odomNoise = noiseModel::Diagonal::Sigmas(odomSigma);
+  const Pose3 truth{Rot3(), Point3{6, 4, 0}};
+  const auto worldPcorners = TagModel::WorldToCorners(10).value();
+
+  Probe localizer;
+  localizer.Reset(truth, noiseModel::Isotropic::Sigma(6, 0.1), 1);
+  localizer.Optimize();
+  for (uint64_t t = 20'000; t <= 8'000'000; t += 20'000) {
+    localizer.AddOdometry({t, Pose3(), odomNoise});
+    const bool isFront = t % 40'000 == 0;
+    const Pose3 mount =
+        isFront ? Pose3(Rot3::Yaw(0.01 * std::sin(t * 1e-5)), Point3()) * front
+                : back;
+    PinholeCamera<Cal3_S2> camera(truth.compose(mount), K);
+    std::vector<Point2> corners;
+    for (const Point3 &c : worldPcorners)
+      corners.push_back(camera.project(c));
+    ASSERT_TRUE(localizer.AddTagObservation(
+        {t - 10'000, 10, corners, Cal3_S2_(K), mount,
+         noiseModel::Isotropic::Sigma(2, 1.0), isFront ? "front" : "back"}));
+    localizer.Optimize();
+  }
+
+  // A chain steps once a second: ~6 keys per camera in the 5.5 s window
+  EXPECT_LE(localizer.MountKeys(), 20);
   const Pose3 est = localizer.GetLatestWorldToBody();
   EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
 }
