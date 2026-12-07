@@ -9,7 +9,7 @@ endif()
 add_compile_options("$<$<C_COMPILER_ID:MSVC>:/utf-8>")
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_INSTALL_RPATH "lib")
@@ -40,7 +40,7 @@ set(EIGEN_BUILD_CMAKE_PACKAGE ON)
 FetchContent_Declare(
     Eigen3
     GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
-    GIT_TAG 0fb2ed140d4fc0108553ecfb25f2d7fc1a9319a1
+    GIT_TAG bc3b39870ecb690a623a3f49149a358b95c5781d # 5.0.1, same as WPILib v2027.0.0-alpha-8
     SYSTEM # Ignore warnings
     # Make gtsam (and our in-tree wpilib build) pick up this Eigen as our system Eigen
     OVERRIDE_FIND_PACKAGE
