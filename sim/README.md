@@ -21,10 +21,20 @@ SCENARIOS=MIXED NOISES="none wear" JOBS=6 SIM_SPEED=2 ./run_matrix.sh logs/quick
 SIM_VISION=limited ./run_matrix.sh logs/limited # one camera, 20 ft, hub tags only
 ./build_report.py logs/matrix                   # logs/matrix/report.html
 ```
-Each run starts its own node on its own NT port (`GTSAM_NT_PORT`). Results go to
-`OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The runner refuses an
-`OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run failed or has
-estimates that don't line up with truth (`unmatched` column).
+Each run starts its own node on its own NT port (`GTSAM_NT_PORT`): run `i` of the sweep uses
+`PORT_BASE + 2i` (`PORT_BASE` defaults to 20000). Sweeps running at the same time need
+non-overlapping ranges; the runner refuses to start if any of its ports is already listening.
+Results go to `OUT/summary.csv` (per-run status in `OUT/runs.txt`); logs are git-ignored. The
+runner refuses an `OUT` that already has logs (`FORCE=1` overrides) and exits non-zero if any run
+failed, has estimates that don't line up with truth (`unmatched` column) or has no gtsam estimates.
+SIGINT or SIGTERM to the runner stops the sweep and every node and sim it started.
+
+Runs are repeatable per seed on the sim side: the sim clock is held until the node connects and is
+always paced (`SIM_SPEED`, default 1), and photonlib's camera noise is seeded from `SIM_SEED`. The
+truth, odometry and WPILib estimate are identical sample for sample. gtsam's still varies a
+little, because the node batches whatever NT updates have arrived into each ISAM2 update, which
+depends on wall-clock timing: at `SIM_SPEED=1` its RMS and max error repeat to 0.01 cm, at
+`SIM_SPEED=2` RMS can move by ~0.1 cm on the hardest runs.
 
 ## Replay a run against another machine (`nt-replay`)
 `nt-replay` (built with the node, `build/bin/nt-replay`) plays a sim wpilog's node inputs back

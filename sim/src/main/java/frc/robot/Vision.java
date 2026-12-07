@@ -118,6 +118,8 @@ public class Vision {
             prop.setFPS(15);
             prop.setAvgLatencyMs(50);
             prop.setLatencyStdDevMs(15);
+            // photonlib draws pixel noise and latency from an unseeded Random otherwise
+            prop.setRandomSeed(noise.seed + 3_000_003 + cams.size());
             var sim = new PhotonCameraSim(cam.camera, prop);
             sim.enableRawStream(false);
             sim.enableProcessedStream(false);

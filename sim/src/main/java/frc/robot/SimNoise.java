@@ -44,7 +44,10 @@ import java.util.stream.Collectors;
  * (against a wall or another robot) while the wheels keep spinning at the commanded speed, so
  * odometry reports travel that never happened. Separate random stream.
  *
- * <p>Per-run constants are drawn once from SIM_SEED (default 1) so runs are repeatable.
+ * <p>Per-run constants are drawn once from SIM_SEED (default 1), and the per-step streams (gyro
+ * random walk, outlier, collision, photonlib's pixel noise and latency) are seeded from it too.
+ * Together with Robot's held and paced clock, this makes a run's sim side (truth, odometry,
+ * frames, WPILib estimate) identical for the same seed; only gtsam-node's NT batching varies.
  */
 public final class SimNoise {
     // Magnitudes (1 sigma for drawn values). Ballpark FRC swerve figures, not measurements.
@@ -96,8 +99,11 @@ public final class SimNoise {
     public final double[] azimuthOffsetRad = new double[4];
 
     private final Random rand;
+    /** SIM_SEED; also seeds photonlib's per-camera pixel noise and latency (see Vision). */
+    public final long seed;
 
     public SimNoise(String spec, long seed) {
+        this.seed = seed;
         Set<String> on =
                 Arrays.stream(spec.split(",")).map(String::trim).collect(Collectors.toSet());
         boolean all = on.contains("all");
