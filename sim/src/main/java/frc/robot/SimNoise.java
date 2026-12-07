@@ -25,11 +25,14 @@ import java.util.stream.Collectors;
  * <p>cam (not part of all): each camera's real mount differs from the configured robotToCam by a
  * random offset; frames are rendered from the real mount, estimators use the configured one.
  *
- * <p>outlier (not part of all): detections sent to gtsam-node are sometimes wrong. Per detection,
- * with probability kOutlierWrongIdProb the ID is off by one (a decode error naming a neighbouring
- * tag, so the frame looks plausible), and with probability kOutlierCornerProb one corner is moved
- * kOutlierCornerMinPx..kOutlierCornerMaxPx in a random direction (glare or an occluding edge pulling
- * the quad fit). The WPILib estimator still sees the clean frames.
+ * <p>outlier (not part of all): a stress test for the node's robust vision noise, not a model of a
+ * real detector's error rates. Per detection sent to gtsam-node, with probability
+ * kOutlierWrongIdProb the ID is off by one (a decode error naming a neighbouring tag, so the frame
+ * looks plausible; far more often than a real 36h11 decoder gets one wrong), and with probability
+ * kOutlierCornerProb one corner is moved kOutlierCornerMinFrac..kOutlierCornerMaxFrac of the tag's
+ * mean side length in pixels in a random direction (glare or an occluding edge pulling the quad
+ * fit). A move that would leave the quad non-convex or flip its winding is redrawn, since a real
+ * detector never emits one. The WPILib estimator still sees the clean frames.
  *
  * <p>slip (not part of all): traction-limited tread. Whenever the wheels' field-frame acceleration
  * exceeds kSlipAccel, the excess slips: the encoders over-report travel by kSlipSeconds x excess
@@ -70,7 +73,8 @@ public final class SimNoise {
     public final Transform3d[] camError = new Transform3d[4];
     public static final double kOutlierWrongIdProb = 0.03;
     public static final double kOutlierCornerProb = 0.05;
-    public static final double kOutlierCornerMinPx = 20, kOutlierCornerMaxPx = 60;
+    /** Corner move, as a fraction of the tag's mean side length in pixels. */
+    public static final double kOutlierCornerMinFrac = 0.2, kOutlierCornerMaxFrac = 0.5;
     public final boolean outlier;
     public static final double kSlipAccel = 1.5; // m/s^2, traction limit stand-in
     public static final double kSlipSeconds = 0.15; // over-report per unit excess acceleration
@@ -207,13 +211,51 @@ public final class SimNoise {
         }
         if (outlierRand.nextDouble() < kOutlierCornerProb) {
             int i = outlierRand.nextInt(4);
-            double a = outlierRand.nextDouble() * 2 * Math.PI;
-            double r = kOutlierCornerMinPx + outlierRand.nextDouble() * (kOutlierCornerMaxPx - kOutlierCornerMinPx);
-            corners[2 * i] += r * Math.cos(a);
-            corners[2 * i + 1] += r * Math.sin(a);
-            outlierCorners++;
+            double side = 0;
+            for (int k = 0; k < 4; k++) {
+                int n = (k + 1) % 4;
+                side += Math.hypot(corners[2 * n] - corners[2 * k], corners[2 * n + 1] - corners[2 * k + 1]) / 4;
+            }
+            int winding = (int) Math.signum(signedArea(corners));
+            double x = corners[2 * i], y = corners[2 * i + 1];
+            // Redraw until the quad stays convex with its winding; give up (leave it clean) after
+            // a few tries, which only a degenerate quad needs
+            for (int tries = 0; tries < 20; tries++) {
+                double a = outlierRand.nextDouble() * 2 * Math.PI;
+                double r = side * (kOutlierCornerMinFrac
+                        + outlierRand.nextDouble() * (kOutlierCornerMaxFrac - kOutlierCornerMinFrac));
+                corners[2 * i] = x + r * Math.cos(a);
+                corners[2 * i + 1] = y + r * Math.sin(a);
+                if (winding != 0 && isConvex(corners, winding)) {
+                    outlierCorners++;
+                    return id;
+                }
+            }
+            corners[2 * i] = x;
+            corners[2 * i + 1] = y;
         }
         return id;
+    }
+
+    /** Shoelace area of the quad [x0 y0 .. x3 y3], positive when counter-clockwise in x-right y-up. */
+    static double signedArea(double[] c) {
+        double a = 0;
+        for (int k = 0; k < 4; k++) {
+            int n = (k + 1) % 4;
+            a += c[2 * k] * c[2 * n + 1] - c[2 * n] * c[2 * k + 1];
+        }
+        return a / 2;
+    }
+
+    /** Every turn of the quad has the sign {@code winding}: convex, not self-intersecting, same winding. */
+    static boolean isConvex(double[] c, int winding) {
+        for (int k = 0; k < 4; k++) {
+            int n = (k + 1) % 4, m = (k + 2) % 4;
+            double cross = (c[2 * n] - c[2 * k]) * (c[2 * m + 1] - c[2 * n + 1])
+                    - (c[2 * n + 1] - c[2 * k + 1]) * (c[2 * m] - c[2 * n]);
+            if (Math.signum(cross) != winding) return false;
+        }
+        return true;
     }
 
     @Override
