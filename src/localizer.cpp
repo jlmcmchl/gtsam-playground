@@ -56,60 +56,24 @@ static Pose3 ScaleTranslation(const Pose3 &delta, double s,
   return Pose3(delta.rotation(), s * delta.translation());
 }
 
-FixedLagSmoother::Result NewestLastSmoother::update(
-    const NonlinearFactorGraph &newFactors, const Values &newTheta,
-    const KeyTimestampMap &timestamps, const FactorIndices &factorsToRemove) {
-  // Same steps as IncrementalFixedLagSmoother::update, plus group 2. With
-  // nothing to marginalize, no groups: iSAM2 then orders new keys last itself.
-  // ponytail: a copy of gtsam's update (4.3); fixes to it upstream won't reach
-  // here. Drop this class if gtsam learns to order new keys last itself.
-  updateKeyTimestampMap(timestamps);
-  const KeyVector marginalizable =
-      findKeysBefore(getCurrentTimestamp() - smootherLag_);
-  std::optional<FastMap<Key, int>> groups;
-  if (!marginalizable.empty()) {
-    groups.emplace();
-    for (const auto &[time, key] : timestampKeyMap_)
-      (*groups)[key] = 1;
-    for (Key key : marginalizable)
-      (*groups)[key] = 0;
-    // CCOLAMD needs every group below the number of keys it orders (it
-    // overruns its arrays otherwise). Those always include the new factors'
-    // keys, so 3 of them make group 2 safe; an odometry step has 3.
-    const KeySet newKeys = newFactors.keys();
-    if (newKeys.size() >= 3)
-      for (Key key : newKeys)
-        if (auto it = groups->find(key); it != groups->end() && it->second)
-          it->second = 2;
-  }
-
-  const auto additional =
-      BayesTreeMarginalizationHelper<ISAM2>::gatherAdditionalKeysToReEliminate(
-          isam_, marginalizable);
-  isamResult_ = isam_.update(newFactors, newTheta, factorsToRemove, groups, {},
-                             KeyList(additional.begin(), additional.end()));
-  if (!marginalizable.empty()) {
-    isam_.marginalizeLeaves(
-        FastList<Key>(marginalizable.begin(), marginalizable.end()));
-  }
-  eraseKeyTimestampMap(marginalizable);
-  return Result();
-}
-
 Localizer::Localizer() {
-  ISAM2Params parameters;
-  // parameters.relinearizeThreshold = 0.01;
-  // parameters.relinearizeSkip = 1;
-  // parameters.cacheLinearizedFactors = false;
-  // parameters.enableDetailedResults = true;
-  parameters.findUnusedFactorSlots = true;
-  parameters.print();
+  IncrementalFixedLagSmootherParams parameters;
+  // parameters.isam2.relinearizeThreshold = 0.01;
+  // parameters.isam2.relinearizeSkip = 1;
+  // parameters.isam2.cacheLinearizedFactors = false;
+  // parameters.isam2.enableDetailedResults = true;
+  parameters.isam2.findUnusedFactorSlots = true;
+  // The newestKeysLast default (borglab/gtsam#2922) raised our update p90
+  // from ~1 ms to ~10 ms (likely because tag factors hit past poses, which
+  // it then pulls into the root). Keep the old ordering.
+  parameters.newestKeysLast = false;
+  parameters.isam2.print();
 
   // TODO: make sure that timestamps in units of uS doesn't cause numerical
   // precision issues
   double lag = 5 * 1e6;
   // double lag = 2;
-  smootherISAM2 = NewestLastSmoother(lag, parameters);
+  smootherISAM2 = IncrementalFixedLagSmoother(lag, parameters);
 
   // // And make sure to call optimize first to get values
   // TODO i killed maybe needed, idk
@@ -123,8 +87,10 @@ void Localizer::Reset(Pose3 wTr, SharedNoiseModel noise, uint64_t timeUs) {
 
   currStateIdx = X(timeUs);
 
-  smootherISAM2 =
-      NewestLastSmoother(smootherISAM2.smootherLag(), smootherISAM2.params());
+  // smootherParams(), not params(): params() is only the iSAM2 part and would
+  // silently restore newestKeysLast = true.
+  smootherISAM2 = IncrementalFixedLagSmoother(smootherISAM2.smootherLag(),
+                                              smootherISAM2.smootherParams());
 
   graph.resize(0);
   currentEstimate.clear();
