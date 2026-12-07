@@ -17,6 +17,10 @@ Runs with SIM_BLACKOUT also get, per estimator, over the blackout windows (cm / 
   end_mean/max    |e_end|, the absolute error at the end of the blackout (start error + growth)
   jump_max        largest step in the error vector between consecutive estimates from the last
                   dark estimate to 0.5 s after the blackout ends (the reacquisition correction)
+  overshoot_max   how far |e| rises above |e_end| within 0.5 s after the end (0 if it only
+                  falls), worst window. Includes dead reckoning until the first post-blackout
+                  frame arrives (50-100 ms, about 1-2 cm here); more than that means the
+                  correction made the estimate worse before it got better
   settled_mean    |e| at the last estimate within 0.5 s after the end
 """
 
@@ -107,7 +111,7 @@ def blackout_metrics(est, truth, windows):
         for t, (x, y, h) in est.items()
         if t in truth
     )
-    grow, hdg_grow, end_err, jump, settled = [], [], [], [], []
+    grow, hdg_grow, end_err, jump, overshoot, settled = [], [], [], [], [], []
     for start, end in windows:
         if end is None:  # still dark when the log ended
             continue
@@ -121,6 +125,7 @@ def blackout_metrics(est, truth, windows):
         hdg_grow.append(abs(_wrap(e1[2] - e0[2])))
         end_err.append(math.hypot(e1[0], e1[1]))
         settled.append(math.hypot(after[-1][0], after[-1][1]))
+        overshoot.append(max(0.0, max(math.hypot(e[0], e[1]) for e in after) - end_err[-1]))
         seq = [e1, *after]
         jump.append(
             max(
@@ -136,6 +141,7 @@ def blackout_metrics(est, truth, windows):
         "end_mean_cm": sum(end_err) / len(end_err) * 100,
         "end_max_cm": max(end_err) * 100,
         "jump_max_cm": max(jump) * 100,
+        "overshoot_max_cm": max(overshoot) * 100,
         "settled_mean_cm": sum(settled) / len(settled) * 100,
     }
 
@@ -147,6 +153,7 @@ BLACKOUT_COLS = [
     "end_mean_cm",
     "end_max_cm",
     "jump_max_cm",
+    "overshoot_max_cm",
     "settled_mean_cm",
 ]
 
@@ -187,7 +194,7 @@ def main():
                     + (
                         f"  blackout grow mean {b['grow_mean_cm']:.2f} max {b['grow_max_cm']:.2f}"
                         f" (hdg {b['hdg_grow_max_deg']:.2f} deg) end {b['end_mean_cm']:.2f}"
-                        f" jump {b['jump_max_cm']:.2f} settled {b['settled_mean_cm']:.2f} cm"
+                        f" jump {b['jump_max_cm']:.2f} overshoot {b['overshoot_max_cm']:.2f} settled {b['settled_mean_cm']:.2f} cm"
                         if b
                         else ""
                     )
@@ -205,6 +212,13 @@ def _check():
     b = blackout_metrics(est, truth, [(1_000_000, 2_000_000), (3_900_000, None)])
     assert abs(b["grow_max_cm"] - 9.0) < 1e-9 and abs(b["end_max_cm"] - 9.0) < 1e-9, b
     assert abs(b["jump_max_cm"] - 10.0) < 1e-9 and b["settled_mean_cm"] == 0.0, b
+    # still dead-reckoning at the 2.0 s estimate (first frame lands at 2.1 s): 9 -> 10 cm
+    assert abs(b["overshoot_max_cm"] - 1.0) < 1e-9, b
+
+    # Reacquisition that swings the error from 10 cm through -15 cm before settling to 0
+    est[2_100_000] = (-0.15, 0.0, 0.0)
+    b = blackout_metrics(est, truth, [(1_000_000, 2_000_000)])
+    assert abs(b["overshoot_max_cm"] - 6.0) < 1e-9 and abs(b["jump_max_cm"] - 25.0) < 1e-9, b
 
     # A constant 20 cm / 5 deg offset that doesn't change in the blackout: no drift, 20 cm at the end
     est = {t: (0.2, 0.0, math.radians(5)) for t in truth}
