@@ -108,7 +108,9 @@ The optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter` make odometry 
 
 `sim/src/main/java/frc/robot/GtsamInterface.java` is a reference implementation of the robot side.
 
-Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (each with `subtableName` and `pixelNoise`, the tag corner stdev in pixels), `rotNoise` and `transNoise` (required), and the optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter`.
+Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (each with `subtableName` and `pixelNoise`, the tag corner stdev in pixels), `rotNoise` and `transNoise` (required), the optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter`, and the optional `planarPrior`.
+
+`planarPrior` (`true` or `false`, default `true`) gives every robot state a weak prior that holds z, roll and pitch near 0 (stdev 5 cm and 1.4 deg; x, y and yaw are left free), so they can't drift while no tags are in view and leak into x/y/yaw. It assumes a flat field with the robot frame on the floor. Set it to `false` if the robot drives over bumps or ramps or its frame sits off the floor: while the robot really is tilted, the prior reads z and pitch wrong and pulls the estimate flat against what the cameras see.
 
 ```json
 {
@@ -127,7 +129,8 @@ Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (e
     "rotNoise": [ 0.0017, 0.0017, 0.0017 ],
     "transNoise": [ 0.001, 0.001, 0.001 ],
     "rotNoisePerSqrtRadian": [ 0.005, 0.005, 0.005 ],
-    "transNoisePerSqrtMeter": [ 0.02, 0.02, 0.02 ]
+    "transNoisePerSqrtMeter": [ 0.02, 0.02, 0.02 ],
+    "planarPrior": true
 }
 
 ```
