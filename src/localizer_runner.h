@@ -59,8 +59,10 @@ private:
   gtsam::Pose3 lastGoodPose;
 
 public:
-  explicit LocalizerRunner(LocalizerConfig config)
-      : localizer(std::make_shared<Localizer>()), odomListener{config},
+  explicit LocalizerRunner(
+      LocalizerConfig config,
+      std::shared_ptr<Localizer> localizer = std::make_shared<Localizer>())
+      : localizer(localizer), odomListener{config},
         dataPublisher(config.rootTableName, localizer), configListener(config) {
     cameraListeners.reserve(config.cameras.size());
     for (const CameraConfig &camCfg : config.cameras) {
@@ -92,13 +94,15 @@ public:
       gotInitialGuess = false;
     }
 
-    if (const auto prior = configListener.NewPosePrior()) {
+    const auto prior = configListener.NewPosePrior();
+    hadIssue |= configListener.Rejected() > 0;
+    if (prior) {
       // if(!gotInitialGuess) {
       std::println("Got prior");
       lastPriorTime = prior->time;
       localizer->Reset(prior->value.pose, prior->value.noise, prior->time);
       lastGoodPose = prior->value.pose;
-      localizer->Optimize();
+      hadIssue |= !TryOptimize(prior->time);
       lastOdomTimestamp = 0;
       gotInitialGuess = true;
       newFactors = true;
@@ -108,7 +112,9 @@ public:
 
     readyToOptimize &= gotInitialGuess;
 
-    for (const auto &it : odomListener.Update()) {
+    const auto odometry = odomListener.Update();
+    hadIssue |= odomListener.Rejected() > 0;
+    for (const auto &it : odometry) {
       if (it.timeUs < lastPriorTime) {
         std::println("Odom measurement before prior/pose reset, ignoring");
         continue;
@@ -134,7 +140,9 @@ public:
       }
 
       if (readyToOptimize) {
-        for (const auto &it : cam.Update()) {
+        const auto observations = cam.Update();
+        hadIssue |= cam.Rejected() > 0;
+        for (const auto &it : observations) {
           if (it.timeUs < lastPriorTime) {
             std::println("Cam measurement before prior/pose reset, ignoring");
             continue;
@@ -184,29 +192,42 @@ public:
     // localizer->Print("=========================\nAfter adding vision
     // factors");
 
+    if (!TryOptimize(lastOdomTimestamp)) {
+      dataPublisher.UpdateStatus(true, true);
+      return false;
+    }
+    dataPublisher.Update();
+    wpi::nt::NetworkTableInstance::GetDefault().Flush();
+    lastGoodPose = localizer->GetLatestWorldToBody();
+    return true;
+  }
+
+private:
+  // Optimizes, or on an optimizer exception restarts the smoother from the
+  // last published pose, placed at resetTimeUs. Returns false if it restarted.
+  //
+  // Rethrowing used to kill the node, and the restarted node waits forever
+  // for a prior the robot only sends once, so let vision pull it back in
+  // instead. Not the latest estimate: if the solve diverged that's garbage.
+  // Only Optimize() is guarded: a bug elsewhere should crash loudly, not
+  // turn into a silent reset on every loop.
+  bool TryOptimize(uint64_t resetTimeUs) {
     try {
       localizer->Optimize();
-      dataPublisher.Update();
-      wpi::nt::NetworkTableInstance::GetDefault().Flush();
-      lastGoodPose = localizer->GetLatestWorldToBody();
       return true;
     } catch (const std::exception &e) {
-      // Rethrowing here used to kill the node, and the restarted node waits
-      // forever for a prior the robot only sends once. Restart the smoother
-      // from the last published pose instead and let vision pull it back in.
-      // Not the latest estimate: if the solve diverged that's already garbage.
-      std::println("Exception optimizing: {} -- resetting from last published "
-                   "pose at {} us",
-                   e.what(), lastOdomTimestamp);
-      // ponytail: drops the odometry since the last publish (one loop); the
-      // loose prior (same unit sigmas as a robot-sent prior) covers it.
+      std::println("Exception optimizing: {} -- restarting the smoother from "
+                   "the last published pose, placed at {} us",
+                   e.what(), resetTimeUs);
+      // ponytail: drops the motion since the last publish (every loop that
+      // failed in a row); the loose prior (same unit sigmas as a robot-sent
+      // prior) covers it.
       localizer->Reset(lastGoodPose,
                        gtsam::noiseModel::Isotropic::Sigma(6, 1.0),
-                       lastOdomTimestamp);
+                       resetTimeUs);
       localizer->Optimize();
-      lastPriorTime = lastOdomTimestamp;
+      lastPriorTime = resetTimeUs;
       tooNewCameraObservations.clear();
-      dataPublisher.UpdateStatus(true, true);
       return false;
     }
   }

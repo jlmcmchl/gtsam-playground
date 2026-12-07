@@ -22,6 +22,9 @@
  * SOFTWARE.
  */
 
+#include <cmath>
+#include <memory>
+
 #include <gtest/gtest.h>
 
 #include <wpi/math/geometry/struct/Pose3dStruct.hpp>
@@ -88,6 +91,8 @@ TEST(LocalizerRunnerTest, UnreadyCameraDoesNotBlock) {
 
 // An optimizer exception must not kill the node: the runner restarts the
 // smoother from the last published pose and keeps producing estimates.
+// Input validation keeps NaNs out of the graph, so the failure is planted
+// straight into the localizer.
 TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
   auto inst = wpi::nt::NetworkTableInstance::GetDefault();
   const std::string root = "/runner_recover_test";
@@ -96,7 +101,8 @@ TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
   config.rootTableName = root;
   config.rotNoise = {0.01, 0.01, 0.01};
   config.transNoise = {0.01, 0.01, 0.01};
-  LocalizerRunner runner(config);
+  auto localizer = std::make_shared<Localizer>();
+  LocalizerRunner runner(config, localizer);
 
   auto issueSub =
       inst.GetBooleanTopic(root + "/output/had_issue").Subscribe(false);
@@ -112,26 +118,87 @@ TEST(LocalizerRunnerTest, RecoversFromOptimizerException) {
 
   prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
   int64_t t = 1'000'000'000;
-  auto step = [&](wpi::units::meter_t dx) {
+  auto step = [&] {
     t += 20'000'000;
-    odom.Set(wpi::math::Twist3d{dx, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
-    runner.Update();
+    odom.Set(wpi::math::Twist3d{0.01_m, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+    return runner.Update();
   };
 
   for (int i = 0; i < 5; i++)
-    step(0.01_m);
+    step();
   ASSERT_FALSE(issueSub.Get());
 
-  // A NaN twist makes the linear system indeterminant inside ISAM2
-  step(wpi::units::meter_t{std::nan("")});
+  // A NaN factor makes the linear system indeterminant inside ISAM2
+  const double nan = std::nan("");
+  localizer->AddOdometry({static_cast<uint64_t>(t / 1000 + 10'000),
+                          gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(nan, 0, 0)),
+                          gtsam::noiseModel::Isotropic::Sigma(6, 0.01)});
+  EXPECT_FALSE(step());
   EXPECT_TRUE(issueSub.Get());
 
   for (int i = 0; i < 5; i++)
-    step(0.01_m);
+    EXPECT_TRUE(step());
 
   EXPECT_FALSE(issueSub.Get());
   const auto pose = poseSub.GetAtomic();
   EXPECT_EQ(pose.time, t + 999);
   // 5 steps before the failure, the failed step is dropped, 5 after
   EXPECT_NEAR(pose.value.X().value(), 0.10, 1e-3);
+}
+
+// Bad input is dropped and flagged, never published or used as a reset seed,
+// and never crashes the node.
+TEST(LocalizerRunnerTest, BadInputIsFlaggedNotFused) {
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  const std::string root = "/runner_bad_input_test";
+
+  LocalizerConfig config;
+  config.rootTableName = root;
+  config.rotNoise = {0.01, 0.01, 0.01};
+  config.transNoise = {0.01, 0.01, 0.01};
+  LocalizerRunner runner(config);
+
+  auto readySub =
+      inst.GetBooleanTopic(root + "/output/ready_to_optimize").Subscribe(false);
+  auto issueSub =
+      inst.GetBooleanTopic(root + "/output/had_issue").Subscribe(false);
+  auto poseSub =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/output/optimized_pose")
+          .Subscribe({});
+  auto prior =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
+          .Publish();
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
+
+  // A NaN prior is ignored: still waiting for a usable one
+  prior.Set(wpi::math::Pose3d{wpi::units::meter_t{std::nan("")}, 0_m, 0_m, {}},
+            900'000'000);
+  EXPECT_NO_THROW(runner.Update());
+  EXPECT_TRUE(issueSub.Get());
+  EXPECT_FALSE(readySub.Get());
+
+  prior.Set(wpi::math::Pose3d{}, 1'000'000'000);
+  int64_t t = 1'000'000'000;
+  auto step = [&](wpi::units::meter_t dx) {
+    t += 20'000'000;
+    odom.Set(wpi::math::Twist3d{dx, 0_m, 0_m, 0_rad, 0_rad, 0_rad}, t);
+    return runner.Update();
+  };
+
+  for (int i = 0; i < 5; i++)
+    EXPECT_TRUE(step(0.01_m));
+  EXPECT_FALSE(issueSub.Get());
+
+  // Nothing usable arrived: nothing to optimize, but the drop is flagged
+  EXPECT_FALSE(step(wpi::units::meter_t{1e200}));
+  EXPECT_TRUE(issueSub.Get());
+  EXPECT_FALSE(step(wpi::units::meter_t{std::nan("")}));
+  EXPECT_TRUE(issueSub.Get());
+
+  for (int i = 0; i < 5; i++)
+    EXPECT_TRUE(step(0.01_m));
+  EXPECT_FALSE(issueSub.Get());
+  EXPECT_NEAR(poseSub.Get().X().value(), 0.10, 1e-3);
 }

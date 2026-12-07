@@ -50,7 +50,13 @@ public:
 
   std::vector<OdometryObservation> Update();
 
+  // Twists the last Update() dropped as unusable
+  size_t Rejected() const { return rejected; }
+
 private:
+  size_t rejected = 0;
+  // Whether we already logged the current run of dropped twists
+  bool loggedRejected = false;
   wpi::nt::StructSubscriber<wpi::math::Twist3d> odomSub;
 
   LocalizerConfig config;

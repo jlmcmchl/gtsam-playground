@@ -58,12 +58,16 @@ public:
    */
   std::vector<CameraVisionObservation> Update();
 
+  // Detections the last Update() dropped as unusable
+  size_t Rejected() const { return rejected; }
+
   /**
    * Drop queued tag detections (used while this camera isn't ready)
    */
   void DiscardQueued();
 
 private:
+  size_t rejected = 0;
   // Whether we've already logged why this camera isn't ready, so the 10 ms
   // loop doesn't repeat it
   bool loggedNotReady = false;
