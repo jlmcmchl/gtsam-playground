@@ -122,11 +122,14 @@ Subscribers
 | Topic                                       | Type                  | Remark |
 |---------------------------------------------|-----------------------|--------|
 | {root}/input/odom_twist                     | struct:Twist3d        | Twist from the last odometry timestamp to this one. Send every one (the node reads the whole queue) |
+| {root}/input/odom_slip_scale                | double                | Optional slip/collision flag per twist; see below |
 | {root}/input/tag_layout                     | string                | Field layout JSON: WPILib 2027 fields JSON (`field-tags`) or a pre-2027 AprilTagFieldLayout (`tags`). Defaults to 2025 Reefscape (welded). A new layout waits for a new prior |
 | {root}/input/pose_initial_guess             | struct:Pose3d         | Pose prior; resets the graph to this pose (stdev 1 rad / 1 m per axis) at its timestamp. Nothing is estimated until one arrives |
 | {root}/{camera name}/input/tags             | struct:TagDetection[] | Tags seen in one frame: `uint32 id; double cx1, cy1, ... cx4, cy4` (corners in raw, distorted pixels; the node undistorts them) |
 | {root}/{camera name}/input/robotTcam        | struct:Transform3d    | Robot to camera transform |
 | {root}/{camera name}/input/cam_intrinsics   | double[]              | 12 values: [fx fy cx cy] then 8 OpenCV distortion coefficients [k1 k2 p1 p2 k3 k4 k5 k6] |
+
+`odom_slip_scale` is for a robot-side slip or collision detector. Its value multiplies the translation stdevs of the twist with the same NT timestamp; rotation (from the gyro) is left alone. Publish it before the twist, with the same explicit timestamp; a twist with no scale keeps its usual noise. Values up to 1 and non-finite values are ignored, and values above 1000 are capped. The scale is relative to this node's odometry noise (`transNoise`, `transNoisePerSqrtMeter`), so tune the detector against the config the node runs. A scale that matches no twist is dropped and logged.
 
 Publishers
 

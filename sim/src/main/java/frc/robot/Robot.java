@@ -148,7 +148,7 @@ public class Robot extends TimedRobot {
             }
             case RUN -> {
                 long t = GtsamInterface.now();
-                gtsam.sendOdom(drivetrain.getOdomTwist(), t);
+                gtsam.sendOdom(drivetrain.getOdomTwist(), drivetrain.getSlipScale(), t);
                 for (var f : frames) gtsam.sendFrame(f);
                 gtsam.sendTruth(drivetrain.getSimPose(), drivetrain.getPose(), t);
                 if (phaseTimer.hasElapsed(scenario.durationSeconds + 2.0)) finish();

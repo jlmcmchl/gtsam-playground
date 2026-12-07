@@ -80,6 +80,13 @@ public class SwerveDrive {
     private double trueYawUnwrapped = 0;
     private double gyroErrorRad = 0;
     private Pose2d lastTruePose = new Pose2d();
+    // What an accelerometer would read (field frame), and the true velocity it's derived from
+    private Translation2d accelField = Translation2d.ZERO, lastTrueVel = Translation2d.ZERO;
+    // Slip detector: velocity from the accelerometer, leaking toward the wheels' velocity
+    // kSlipVelErrThreshold: wheel vs accelerometer velocity error (m/s) that gives scale 1
+    private static final double kSlipLeakS = 0.5, kSlipVelErrThreshold = 0.1;
+    private Translation2d imuVel = Translation2d.ZERO, lastWheelVel = Translation2d.ZERO;
+    private double slipScale = 1;
     // For the odometry twist sent to gtsam
     private SwerveModulePosition[] lastOdomPositions;
     private Rotation2d lastOdomGyro;
@@ -130,6 +137,27 @@ public class SwerveDrive {
 
         // Update the odometry of the swerve drive using the wheel encoders and gyro.
         poseEstimator.update(getGyroYaw(), getModulePositions());
+
+        // Slip detector: the wheels and the accelerometer disagree about velocity when the wheels
+        // slip or the robot is pushed or pinned. The leak keeps accelerometer drift from building
+        // up.
+        // ponytail: noiseless accelerometer. On a robot, estimate the accelerometer bias while
+        // stopped, raise kSlipVelErrThreshold above its noise, add a module-disagreement check
+        // and cap the scale
+        var v = getChassisSpeeds();
+        var wheelVelNow = new Translation2d(v.vx, v.vy).rotateBy(getGyroYaw());
+        // The sim's accelerometer is differenced from poses, i.e. from mean velocity over a step
+        var wheelVelMean = wheelVelNow.plus(lastWheelVel).div(2);
+        lastWheelVel = wheelVelNow;
+        double dt = Robot.DEFAULT_PERIOD;
+        imuVel = imuVel.plus(accelField.times(dt))
+                .plus(wheelVelMean.minus(imuVel).times(dt / kSlipLeakS));
+        slipScale = Math.max(1, wheelVelMean.minus(imuVel).getNorm() / kSlipVelErrThreshold);
+    }
+
+    /** How much less to trust this step's wheel translation (>= 1), from the slip detector. */
+    public double getSlipScale() {
+        return slipScale;
     }
 
     /**
@@ -238,6 +266,7 @@ public class SwerveDrive {
             trueYawUnwrapped = pose.getRotation().getRadians();
             gyroErrorRad = 0;
             lastTruePose = pose;
+            noise.resetContact();
         }
         lastOdomPositions = getModulePositions();
         lastOdomGyro = getGyroYaw();
@@ -359,14 +388,26 @@ public class SwerveDrive {
                         new Pose2d(p.getTranslation().plus(extra), p.getRotation()), true);
             }
         }
+        // Yaw that slip and collisions add on top of the wheels' omega, for the gyro rate below
+        double contactYaw = 0;
         if (noise.slip || noise.collision) {
             var p = swerveDriveSim.getPose();
-            var v = kinematics.toChassisVelocities(swerveDriveSim.getModuleStates());
+            var moduleStates = swerveDriveSim.getModuleStates();
+            var v = kinematics.toChassisVelocities(moduleStates);
             var wheelVel = new Translation2d(v.vx, v.vy).rotateBy(p.getRotation());
-            swerveDriveSim.reset(noise.contact(lastTruePose, p, wheelVel, Robot.DEFAULT_PERIOD), true);
+            double wheelSpeed = 0;
+            for (var m : moduleStates) wheelSpeed = Math.max(wheelSpeed, Math.abs(m.velocity));
+            var q = noise.slip(p, wheelVel, Robot.DEFAULT_PERIOD);
+            q = noise.collide(lastTruePose, q, wheelSpeed, Robot.DEFAULT_PERIOD);
+            contactYaw = q.getRotation().minus(p.getRotation()).getRadians();
+            swerveDriveSim.reset(q, true);
         }
         var truePose = swerveDriveSim.getPose();
         double dYaw = truePose.getRotation().minus(lastTruePose.getRotation()).getRadians();
+        var trueVel =
+                truePose.getTranslation().minus(lastTruePose.getTranslation()).div(Robot.DEFAULT_PERIOD);
+        accelField = trueVel.minus(lastTrueVel).div(Robot.DEFAULT_PERIOD);
+        lastTrueVel = trueVel;
         lastTruePose = truePose;
 
         // Update module and gyro values with simulated values
@@ -393,7 +434,7 @@ public class SwerveDrive {
         trueYawUnwrapped += dYaw;
         gyroErrorRad +=
                 noise.gyroScale * dYaw + noise.gyroDriftRadPerS * dt + noise.gyroArwStep(dt);
-        double omega = swerveDriveSim.getOmegaRadsPerSec();
+        double omega = swerveDriveSim.getOmegaRadsPerSec() + contactYaw / dt;
         OnboardIMUSim.setGyroRateZ(omega * (1 + noise.gyroScale));
         OnboardIMUSim.setYaw(trueYawUnwrapped + gyroErrorRad);
     }
