@@ -154,15 +154,17 @@ Subscribers
 
 Publishers
 
-| Topic                           | Type            | Remark |
-|---------------------------------|-----------------|--------|
-| {root}/output/optimized_pose    | struct:Pose3d   | Field to robot pose at the latest odometry time |
-| {root}/output/optimized_traj    | struct:Pose3d[] | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
-| {root}/output/pose_stddev       | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
-| {root}/output/odom_scale        | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
-| {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
-| {root}/output/had_issue         | boolean         | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
-| {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
+| Topic                                            | Type               | Remark |
+|--------------------------------------------------|--------------------|--------|
+| {root}/output/optimized_pose                     | struct:Pose3d      | Field to robot pose at the latest odometry time |
+| {root}/output/optimized_traj                     | struct:Pose3d[]    | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
+| {root}/output/pose_stddev                        | double[]           | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
+| {root}/output/odom_scale                         | double             | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
+| {root}/output/ready_to_optimize                  | boolean            | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
+| {root}/output/had_issue                          | boolean            | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
+| {root}/{camera name}/output/robotTcam_estimate   | struct:Transform3d | That camera's estimated robot to camera mount (its newest mount variable). Only once the camera has had a frame used |
+| {root}/{camera name}/output/robotTcam_correction | struct:Transform3d | Estimate relative to the robotTcam it was anchored on: robotTcam.inverse() * estimate. Identity means nothing learned |
+| {root}/output/loop_time_ms                       | double             | How long the last loop iteration took |
 
 # Notes
 

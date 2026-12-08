@@ -467,6 +467,18 @@ std::optional<std::pair<Key, double>> Localizer::OldestState() const {
   return *oldest;
 }
 
+std::map<std::string, std::pair<Pose3, Pose3>>
+Localizer::GetMountEstimates() const {
+  std::map<std::string, std::pair<Pose3, Pose3>> out;
+  for (const auto &[name, mount] : cameraMounts) {
+    if (smootherISAM2.timestamps().contains(mount.key))
+      out.emplace(name,
+                  std::pair{mount.configured,
+                            smootherISAM2.calculateEstimate<Pose3>(mount.key)});
+  }
+  return out;
+}
+
 Key Localizer::NewMountKey(const Pose3 &initial, uint64_t timeUs) {
   // 'C' sorts before every X key, out of the way of the time lookups
   const Key key = Symbol('C', nextCameraKey++);

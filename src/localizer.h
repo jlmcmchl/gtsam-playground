@@ -99,6 +99,12 @@ public:
 
   const std::vector<wpi::math::Pose3d> GetPoseHistory() const;
 
+  // Each camera's estimated mount: camera name -> (robotTcam its chain is
+  // anchored on, estimated robotTcam). Only cameras whose current mount key is
+  // in the smoother.
+  std::map<std::string, std::pair<gtsam::Pose3, gtsam::Pose3>>
+  GetMountEstimates() const;
+
 protected:
   // New factor graph to add to our smoother at the next call to Optimize()
   gtsam::ExpressionFactorGraph graph{};

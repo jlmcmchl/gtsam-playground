@@ -546,20 +546,12 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
                                    mount, pixelNoise, "front"};
   };
 
-  struct Probe : Localizer {
-    // The camera's current mount key, if it is still in the smoother
-    std::optional<Pose3> Mount(const std::string &camera) const {
-      const auto mount = cameraMounts.find(camera);
-      if (mount == cameraMounts.end() ||
-          !smootherISAM2.timestamps().contains(mount->second.key))
-        return std::nullopt;
-      return smootherISAM2.calculateEstimate<Pose3>(mount->second.key);
-    }
-  };
-  Probe localizer;
+  Localizer localizer;
   localizer.Reset(truth, noiseModel::Diagonal::Sigmas(priorSigma), 1);
   localizer.AddOdometry({100'000, Pose3(), odomNoise});
   localizer.Optimize();
+  // no frames yet, no mount
+  EXPECT_TRUE(localizer.GetMountEstimates().empty());
   for (uint64_t t = 200'000; t <= 12'000'000; t += 100'000) {
     localizer.AddOdometry({t, Pose3(), odomNoise});
     if (t < 2'000'000 || t >= 8'000'000)
@@ -568,14 +560,16 @@ TEST(LocalizerTest, CameraMountSurvivesGapsAndReanchors) {
     localizer.Optimize();
     // through the gap, the chain's current key stays in the window
     if (t == 7'900'000)
-      ASSERT_TRUE(localizer.Mount("front").has_value());
+      ASSERT_TRUE(localizer.GetMountEstimates().contains("front"));
   }
 
   const Pose3 est = localizer.GetLatestWorldToBody();
   EXPECT_LT((est.translation() - truth.translation()).norm(), 0.005);
-  const auto mount = localizer.Mount("front");
-  ASSERT_TRUE(mount.has_value());
-  EXPECT_LT((mount->translation() - mountB.translation()).norm(), 0.005);
+  const auto mounts = localizer.GetMountEstimates();
+  ASSERT_EQ(mounts.size(), 1u);
+  const auto &[configured, mount] = mounts.at("front");
+  EXPECT_TRUE(configured.equals(mountB, 1e-9));
+  EXPECT_LT((mount.translation() - mountB.translation()).norm(), 0.005);
 }
 
 // A robotTcam that changes every frame (a turret, or a publisher whose value
