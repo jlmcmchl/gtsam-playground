@@ -27,6 +27,8 @@
 #include <cmath>
 #include <print>
 
+#include <wpi/fields/fields.hpp>
+
 #include "TagModel.h"
 #include "localizer.h"
 
@@ -508,4 +510,24 @@ TEST(LocalizerTest, RejectsTagBehindCamera) {
   facing.Optimize();
   EXPECT_TRUE(facing.AddTagObservation(
       {50'000, 10, corners, Cal3_S2_(K), bodyPcamera, pixelNoise}));
+}
+
+// seen_tags: layout pose per detected ID, in order, unknown IDs dropped
+TEST(TagModelTest, SeenTagPosesSkipsUnknownIds) {
+  const auto field =
+      wpi::fields::GetField(wpi::fields::FieldId::FRC_2025_REEFSCAPE_WELDED);
+  const std::vector<TagDetection> frame{{10, {}}, {999, {}}, {7, {}}};
+  const auto poses = TagModel::SeenTagPoses(frame);
+  ASSERT_EQ(poses.size(), 2u);
+  EXPECT_LT(poses[0]
+                .Translation()
+                .Distance(field.GetTagPose(10)->Translation())
+                .value(),
+            1e-9);
+  EXPECT_LT(poses[1]
+                .Translation()
+                .Distance(field.GetTagPose(7)->Translation())
+                .value(),
+            1e-9);
+  EXPECT_TRUE(TagModel::SeenTagPoses({}).empty());
 }

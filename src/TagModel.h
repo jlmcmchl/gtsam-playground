@@ -29,13 +29,17 @@
 
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <wpi/fields/FieldTag.hpp>
+#include <wpi/math/geometry/Pose3d.hpp>
 
 #include "TagDetection.h"
 
 namespace TagModel {
 void SetLayout(const std::vector<wpi::fields::FieldTag> &tags);
 std::optional<std::vector<gtsam::Point3>> WorldToCorners(int id);
+// Field poses of the detected tags, in order; IDs not in the layout skipped
+std::vector<wpi::math::Pose3d> SeenTagPoses(std::span<const TagDetection> tags);
 } // namespace TagModel

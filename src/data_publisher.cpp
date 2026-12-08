@@ -72,7 +72,7 @@ DataPublisher::DataPublisher(std::string rootTable,
                           .keepDuplicates = true,
                       })) {}
 
-void DataPublisher::Update() {
+int64_t DataPublisher::Update() {
   if (!localizer) {
     throw std::runtime_error("Localizer was null");
   }
@@ -106,6 +106,7 @@ void DataPublisher::Update() {
       lastTrajTimeUs = timeUs;
     }
   }
+  return time;
 }
 
 void DataPublisher::UpdateStatus(bool readyToOptimize, bool hadIssue) {

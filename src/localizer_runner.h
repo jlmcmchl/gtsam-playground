@@ -137,6 +137,7 @@ public:
     // odometry-only estimate. Its frames are dropped: without calibration
     // they can't be used, and by the time it arrives they'd be stale.
     for (auto &cam : cameraListeners) {
+      cam.PublishSeenTags();
       if (!cam.ReadyToOptimize()) {
         cam.DiscardQueued();
         continue;
@@ -199,7 +200,11 @@ public:
       dataPublisher.UpdateStatus(true, true);
       return false;
     }
-    dataPublisher.Update();
+    const int64_t publishTime = dataPublisher.Update();
+    const auto worldTbody = GtsamToFrcPose3d(localizer->GetLatestWorldToBody());
+    for (auto &cam : cameraListeners) {
+      cam.PublishCameraPose(worldTbody, publishTime);
+    }
     wpi::nt::NetworkTableInstance::GetDefault().Flush();
     lastGoodPose = localizer->GetLatestWorldToBody();
     return true;

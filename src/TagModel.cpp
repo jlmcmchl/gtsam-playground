@@ -84,4 +84,15 @@ std::optional<vector<Point3>> WorldToCorners(int id) {
 
   return out;
 }
+
+vector<wpi::math::Pose3d> SeenTagPoses(std::span<const TagDetection> tags) {
+  vector<wpi::math::Pose3d> out;
+  out.reserve(tags.size());
+  for (const auto &t : tags) {
+    if (auto it = worldTtags.find(t.id); it != worldTtags.end()) {
+      out.push_back(GtsamToFrcPose3d(it->second));
+    }
+  }
+  return out;
+}
 } // namespace TagModel
