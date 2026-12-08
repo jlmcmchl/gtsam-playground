@@ -34,15 +34,17 @@
 constexpr double kPosePriorSigma = 1.0;
 
 ConfigListener::ConfigListener(LocalizerConfig config)
-    : layoutSub(wpi::nt::NetworkTableInstance::GetDefault()
-                    .GetStringTopic(config.rootTableName + "/input/tag_layout")
-                    .Subscribe({}, {.pollStorage = 1})),
+    : layoutSub(
+          wpi::nt::NetworkTableInstance::GetDefault()
+              .GetStringTopic(config.rootTableName + "/input/tag_layout")
+              .Subscribe({}, {.pollStorage = 1, .periodic = kNtPeriodic})),
       initialGuessSub(
           wpi::nt::NetworkTableInstance::GetDefault()
               .GetStructTopic<wpi::math::Pose3d>(config.rootTableName +
                                                  "/input/pose_initial_guess")
               .Subscribe({}, {
                                  .pollStorage = 1,
+                                 .periodic = kNtPeriodic,
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })) {}

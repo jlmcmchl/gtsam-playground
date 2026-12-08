@@ -54,6 +54,8 @@
 #include <wpi/util/Synchronization.hpp>
 #include <wpi/util/json.hpp>
 
+#include "config.h"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -173,7 +175,11 @@ private:
 std::string Stamp() {
   const auto now = std::time(nullptr);
   std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &now);
+#else
   localtime_r(&now, &tm);
+#endif
   char buf[32];
   std::strftime(buf, sizeof buf, "%Y%m%d_%H%M%S", &tm);
   return buf;
@@ -398,8 +404,13 @@ int main(int argc, char **argv) {
   }
   const std::vector<std::string_view> prefixes{prefixList.begin(),
                                                prefixList.end()};
+  // Same subscription period as gtsam-node's inputs (the server batches what
+  // it sends us by it), so our NTarrival times match the node's to within
+  // that period
   wpi::nt::MultiSubscriber sub{
-      inst, prefixes, {.sendAll = true, .keepDuplicates = true}};
+      inst,
+      prefixes,
+      {.periodic = kNtPeriodic, .sendAll = true, .keepDuplicates = true}};
   wpi::nt::NetworkTableListenerPoller poller{inst};
   poller.AddListener(sub, wpi::nt::EventFlags::VALUE_ALL);
   poller.AddConnectionListener(false);
