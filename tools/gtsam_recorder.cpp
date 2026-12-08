@@ -54,6 +54,8 @@
 #include <wpi/util/Synchronization.hpp>
 #include <wpi/util/json.hpp>
 
+#include "config.h"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -398,13 +400,13 @@ int main(int argc, char **argv) {
   }
   const std::vector<std::string_view> prefixes{prefixList.begin(),
                                                prefixList.end()};
-  // Same subscription period as gtsam-node's inputs (kNtPeriodic in
-  // src/config.h; the server batches what it sends us by it), so the
-  // NTarrival times we log match what the node sees
+  // Same subscription period as gtsam-node's inputs (the server batches what
+  // it sends us by it), so our NTarrival times match the node's to within
+  // that period
   wpi::nt::MultiSubscriber sub{
       inst,
       prefixes,
-      {.periodic = 0.001, .sendAll = true, .keepDuplicates = true}};
+      {.periodic = kNtPeriodic, .sendAll = true, .keepDuplicates = true}};
   wpi::nt::NetworkTableListenerPoller poller{inst};
   poller.AddListener(sub, wpi::nt::EventFlags::VALUE_ALL);
   poller.AddConnectionListener(false);
