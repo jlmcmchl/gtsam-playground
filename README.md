@@ -157,7 +157,7 @@ Publishers
 | {root}/output/pose_stddev       | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
 | {root}/output/odom_scale        | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
 | {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
-| {root}/output/had_issue         | boolean         | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
+| {root}/output/had_issue         | boolean         | True if an input was dropped this loop (non-finite prior, twist or tag corners; a tag with an unknown ID, older than the smoother window, or behind the camera at the current estimate) or the optimizer threw and the smoother restarted from the last published pose. Dropped inputs never reach the estimate, so this alone does not mean the published pose is bad; e.g. a stray tag whose ID the layout puts elsewhere sets it on every frame that sees the tag |
 | {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
 
 # Notes
