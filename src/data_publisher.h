@@ -26,11 +26,14 @@
 
 #include <gtsam/linear/NoiseModel.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include <wpi/math/geometry/Pose3d.hpp>
+#include <wpi/math/geometry/Transform3d.hpp>
 #include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
 #include <wpi/nt/DoubleTopic.hpp>
@@ -69,6 +72,13 @@ private:
   wpi::nt::DoubleArrayPublisher stdDevPub;
   // estimated odometry translation scale (true travel / reported)
   wpi::nt::DoublePublisher odomScalePub;
+  // per camera, made on its first mount estimate: robotTcam_estimate and
+  // robotTcam_correction (configured^-1 * estimate)
+  std::map<std::string,
+           std::pair<wpi::nt::StructPublisher<wpi::math::Transform3d>,
+                     wpi::nt::StructPublisher<wpi::math::Transform3d>>>
+      mountPubs;
+  std::string rootTable;
   wpi::nt::BooleanPublisher readyToOptimizePub;
   wpi::nt::BooleanPublisher hadIssuePub;
 };

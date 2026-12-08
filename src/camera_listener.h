@@ -90,4 +90,6 @@ private:
   wpi::nt::DoubleArraySubscriber pinholeIntrinsicsSub;
 
   ::gtsam::noiseModel::Isotropic::shared_ptr measurementNoise;
+  // Prior on this camera's estimated mount (config mountRot/TransNoise)
+  ::gtsam::SharedNoiseModel mountNoise;
 };

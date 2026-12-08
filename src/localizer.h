@@ -32,7 +32,9 @@
 #include <gtsam/slam/SmartProjectionPoseFactor.h>
 
 #include <map>
+#include <optional>
 #include <print>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -97,6 +99,12 @@ public:
 
   const std::vector<wpi::math::Pose3d> GetPoseHistory() const;
 
+  // Each camera's estimated mount: camera name -> (robotTcam its chain is
+  // anchored on, estimated robotTcam). Only cameras whose current mount key is
+  // in the smoother.
+  std::map<std::string, std::pair<gtsam::Pose3, gtsam::Pose3>>
+  GetMountEstimates() const;
+
 protected:
   // New factor graph to add to our smoother at the next call to Optimize()
   gtsam::ExpressionFactorGraph graph{};
@@ -110,8 +118,35 @@ protected:
   // Odometry delta leading into each state: key -> (previous key, prevTkey).
   // Used to interpolate vision observations between odometry states.
   std::map<Key, std::pair<Key, gtsam::Pose3>> odomDeltaInto{};
+  // Each camera's robot->camera mount is a graph variable, anchored by a prior
+  // on the configured robotTcam. One static key tied to every vision state
+  // made each marginalization re-eliminate most of the window (2.3x CPU), so
+  // like a bias state it is a chain: a new key every kMountStepUs, joined to
+  // the last by a near-rigid BetweenFactor, so old keys marginalize along with
+  // their poses. A changed robotTcam starts a new chain with a new prior (at
+  // most once per kMountStepUs; see MountFor()).
+  struct CameraMount {
+    Key key;                 // current key in the chain
+    gtsam::Pose3 configured; // robotTcam the prior was anchored on
+    uint64_t sinceUs;        // when key was added
+    uint64_t anchoredUs;     // when this chain started
+  };
+  std::map<std::string, CameraMount> cameraMounts{};
+  uint64_t nextCameraKey = 0;
+
   // Planar prior on a robot state, if enabled
   void AddPlanarPrior(Key state, const gtsam::Pose3 &guess);
+  // The oldest robot state in the smoother, (key, time), if there is one.
+  // Mount (C) and scale (s) keys sort before every robot state (x) in its
+  // timestamp map.
+  std::optional<std::pair<Key, double>> OldestState() const;
+  // A new mount key, initialized to `initial` and stamped at timeUs
+  Key NewMountKey(const gtsam::Pose3 &initial, uint64_t timeUs);
+  // robot->camera for a frame from cameraName that reports robotTcam; starts
+  // or re-anchors the camera's mount chain as needed, with priorNoise
+  gtsam::Pose3_ MountFor(const std::string &cameraName,
+                         const gtsam::Pose3 &robotTcam,
+                         const gtsam::SharedNoiseModel &priorNoise);
   // Whether each robot state gets kPlanarNoise (config planarPrior)
   bool planarPrior;
   // Whether we've logged falling back to nearest-state snapping since Reset()

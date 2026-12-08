@@ -41,7 +41,7 @@ Pose3 Transform3dToGtsamPose3(wpi::math::Transform3d pose) {
 }
 
 gtsam::Point2_ PredictLandmarkImageLocation(gtsam::Pose3_ worldTbody_fac,
-                                            gtsam::Pose3 bodyPcamera,
+                                            gtsam::Pose3_ bodyPcamera,
                                             gtsam::Cal3_S2_ cameraCal,
                                             gtsam::Point3 worldPcorner) {
   using namespace gtsam;
@@ -49,7 +49,7 @@ gtsam::Point2_ PredictLandmarkImageLocation(gtsam::Pose3_ worldTbody_fac,
   // world->camera pose as a composition of world->body factory and
   // body->camera factor
   const Pose3_ worldTcamera_fac =
-      Pose3_(worldTbody_fac, &Pose3::transformPoseFrom, Pose3_(bodyPcamera));
+      Pose3_(worldTbody_fac, &Pose3::transformPoseFrom, bodyPcamera);
   // Camera->tag corner vector
   const Point3_ camPcorner = transformTo(worldTcamera_fac, worldPcorner);
   // project from vector down to pinhole location, then uncalibrate to pixel
@@ -66,4 +66,11 @@ wpi::math::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose) {
                                wpi::units::meter_t{pose.y()},
                                wpi::units::meter_t{pose.z()}},
       wpi::math::Rotation3d{pose.rotation().matrix()}};
+}
+
+gtsam::SharedNoiseModel MountPriorNoise(const std::array<double, 3> &rot,
+                                        const std::array<double, 3> &trans) {
+  return gtsam::noiseModel::Diagonal::Sigmas(
+      (gtsam::Vector6() << rot[0], rot[1], rot[2], trans[0], trans[1], trans[2])
+          .finished());
 }

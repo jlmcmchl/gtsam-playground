@@ -72,7 +72,9 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                              .sendAll = false,
                              .keepDuplicates = false,
                          })),
-      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)) {}
+      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)),
+      mountNoise(
+          MountPriorNoise(config.mountRotNoise, config.mountTransNoise)) {}
 
 bool CameraListener::ReadyToOptimize() {
   // Log only the first time in a row, the runner calls this every loop
@@ -196,7 +198,8 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
 
       // NT timestamps are ns since WPILib 2027; the localizer keys on us
       ret.emplace_back(tarr.time / 1000, t.id, cornersForGtsam, *cameraK,
-                       *robotTcamera, measurementNoise);
+                       *robotTcamera, measurementNoise, config.subtableName,
+                       mountNoise);
     }
   }
 

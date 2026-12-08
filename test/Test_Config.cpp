@@ -34,6 +34,29 @@ TEST(ConfigTest, LoadGood) {
   config.print();
 }
 
+// mountRotNoise / mountTransNoise are optional per camera, default 1 deg /
+// 1 cm, and must be 3 positive numbers.
+TEST(ConfigTest, CameraMountNoise) {
+  auto parse = [](const char *json) {
+    return wpi::util::json::parse_or_throw(json).get<CameraConfig>();
+  };
+  const auto plain = parse(R"({"subtableName": "a", "pixelNoise": 1})");
+  for (size_t i = 0; i < 3; i++) {
+    EXPECT_DOUBLE_EQ(plain.mountRotNoise[i], M_PI / 180);
+    EXPECT_DOUBLE_EQ(plain.mountTransNoise[i], 0.01);
+  }
+  const auto set = parse(R"({"subtableName": "a", "pixelNoise": 1,
+      "mountRotNoise": [0.1, 0.2, 0.3], "mountTransNoise": [1, 2, 3]})");
+  EXPECT_EQ(set.mountRotNoise, (std::array<double, 3>{0.1, 0.2, 0.3}));
+  EXPECT_EQ(set.mountTransNoise, (std::array<double, 3>{1, 2, 3}));
+  EXPECT_THROW(parse(R"({"subtableName": "a", "pixelNoise": 1,
+      "mountRotNoise": [0.1, 0, 0.1]})"),
+               std::runtime_error);
+  EXPECT_THROW(parse(R"({"subtableName": "a", "pixelNoise": 1,
+      "mountTransNoise": 0.01})"),
+               std::runtime_error);
+}
+
 // The tag layout topic takes WPILib 2027 fields JSON and the older
 // AprilTagFieldLayout JSON. Uses NT locally (no server needed).
 TEST(ConfigTest, TagLayoutAcceptsBothJsonFormats) {

@@ -50,9 +50,11 @@ void LocalizerConfig::print(std::string_view prefix) {
       Join(cameras));
 }
 
-// Optional [x y z] array of non-negative coefficients; absent leaves zeros.
+// Optional [x y z] array of non-negative (or, if positive, > 0) numbers;
+// absent leaves out as is.
 static void ParseOptionalCoeffs(const wpi::util::json &json, const char *key,
-                                std::array<double, 3> &out) {
+                                std::array<double, 3> &out,
+                                bool positive = false) {
   if (!json.contains(key)) {
     return;
   }
@@ -63,9 +65,10 @@ static void ParseOptionalCoeffs(const wpi::util::json &json, const char *key,
   }
   for (size_t i = 0; i < 3; i++) {
     out[i] = v.at(i).get_number();
-    if (!(out[i] >= 0)) {
+    if (positive ? !(out[i] > 0) : !(out[i] >= 0)) {
       throw std::runtime_error(
-          std::format("Config: {} must be non-negative", key));
+          std::format("Config: {} must be {}", key,
+                      positive ? "positive" : "non-negative"));
     }
   }
 }
@@ -110,4 +113,6 @@ LocalizerConfig ParseConfig(std::string_view path) {
 void from_json(const wpi::util::json &json, CameraConfig &config) {
   config.subtableName = json.at("subtableName").get_string();
   config.pixelNoise = json.at("pixelNoise").get_number();
+  ParseOptionalCoeffs(json, "mountRotNoise", config.mountRotNoise, true);
+  ParseOptionalCoeffs(json, "mountTransNoise", config.mountTransNoise, true);
 }

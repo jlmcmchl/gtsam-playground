@@ -108,9 +108,11 @@ The optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter` make odometry 
 
 `sim/src/main/java/frc/robot/GtsamInterface.java` is a reference implementation of the robot side.
 
-Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (each with `subtableName` and `pixelNoise`, the tag corner stdev in pixels), `rotNoise` and `transNoise` (required), the optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter`, and the optional `planarPrior`.
+Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (each with `subtableName` and `pixelNoise`, the tag corner stdev in pixels, and the optional `mountRotNoise` and `mountTransNoise`), `rotNoise` and `transNoise` (required), the optional `rotNoisePerSqrtRadian` and `transNoisePerSqrtMeter`, and the optional `planarPrior`.
 
-`planarPrior` (`true` or `false`, default `true`) gives every robot state a weak prior that holds z, roll and pitch near 0 (stdev 5 cm and 1.4 deg; x, y and yaw are left free), so they can't drift while no tags are in view and leak into x/y/yaw. It assumes a flat field with the robot frame on the floor. Set it to `false` if the robot drives over bumps or ramps or its frame sits off the floor: while the robot really is tilted, the prior reads z and pitch wrong and pulls the estimate flat against what the cameras see.
+`planarPrior` (`true` or `false`, default `true`) gives every robot state a weak prior that holds z, roll and pitch near 0 (stdev 5 cm and 1.4 deg; x, y and yaw are left free), so they can't drift while no tags are in view and leak into x/y/yaw. It assumes a flat field with the robot frame on the floor. Set it to `false` if the robot drives over bumps or ramps or its frame sits off the floor: while the robot really is tilted, the prior reads z and pitch wrong and pushes the tilt into the camera mount estimates.
+
+`mountRotNoise` ([roll pitch yaw], rad, default 1 deg = 0.01745 each) and `mountTransNoise` ([x y z], m, default 0.01 each) are the prior stdevs on that camera's estimated mount around its robotTcam, each 3 positive numbers. Tighten them for a mount you trust, loosen them for one that may be off.
 
 ```json
 {
@@ -123,7 +125,9 @@ Config keys: `rootTableName` and `ntServerURI` (NT server address), `cameras` (e
         },
         {
             "subtableName": "sim_camera2",
-            "pixelNoise": 12
+            "pixelNoise": 12,
+            "mountRotNoise": [ 0.035, 0.035, 0.035 ],
+            "mountTransNoise": [ 0.02, 0.02, 0.02 ]
         }
     ],
     "rotNoise": [ 0.0017, 0.0017, 0.0017 ],
@@ -145,20 +149,22 @@ Subscribers
 | {root}/input/tag_layout                     | string                | Field layout JSON: WPILib 2027 fields JSON (`field-tags`) or a pre-2027 AprilTagFieldLayout (`tags`). Defaults to 2025 Reefscape (welded). A new layout waits for a new prior |
 | {root}/input/pose_initial_guess             | struct:Pose3d         | Pose prior; resets the graph to this pose (stdev 1 rad / 1 m per axis) at its timestamp. Nothing is estimated until one arrives |
 | {root}/{camera name}/input/tags             | struct:TagDetection[] | Tags seen in one frame: `uint32 id; double cx1, cy1, ... cx4, cy4` (corners in raw, distorted pixels; the node undistorts them) |
-| {root}/{camera name}/input/robotTcam        | struct:Transform3d    | Robot to camera transform |
+| {root}/{camera name}/input/robotTcam        | struct:Transform3d    | Robot to camera transform, as calibrated. The node estimates each camera's mount around it (prior stdev `mountRotNoise` / `mountTransNoise`, default 1 deg / 1 cm per axis); a changed value starts that estimate over from the new one, at most once a second per camera |
 | {root}/{camera name}/input/cam_intrinsics   | double[]              | 12 values: [fx fy cx cy] then 8 OpenCV distortion coefficients [k1 k2 p1 p2 k3 k4 k5 k6] |
 
 Publishers
 
-| Topic                           | Type            | Remark |
-|---------------------------------|-----------------|--------|
-| {root}/output/optimized_pose    | struct:Pose3d   | Field to robot pose at the latest odometry time |
-| {root}/output/optimized_traj    | struct:Pose3d[] | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
-| {root}/output/pose_stddev       | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
-| {root}/output/odom_scale        | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
-| {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
-| {root}/output/had_issue         | boolean         | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
-| {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
+| Topic                                            | Type               | Remark |
+|--------------------------------------------------|--------------------|--------|
+| {root}/output/optimized_pose                     | struct:Pose3d      | Field to robot pose at the latest odometry time |
+| {root}/output/optimized_traj                     | struct:Pose3d[]    | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
+| {root}/output/pose_stddev                        | double[]           | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
+| {root}/output/odom_scale                         | double             | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
+| {root}/output/ready_to_optimize                  | boolean            | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
+| {root}/output/had_issue                          | boolean            | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
+| {root}/{camera name}/output/robotTcam_estimate   | struct:Transform3d | That camera's estimated robot to camera mount (its newest mount variable). Only once the camera has had a frame used |
+| {root}/{camera name}/output/robotTcam_correction | struct:Transform3d | Estimate relative to the robotTcam it was anchored on: robotTcam.inverse() * estimate. Identity means nothing learned |
+| {root}/output/loop_time_ms                       | double             | How long the last loop iteration took |
 
 # Notes
 

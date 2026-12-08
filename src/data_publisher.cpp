@@ -58,6 +58,7 @@ DataPublisher::DataPublisher(std::string rootTable,
       odomScalePub(wpi::nt::NetworkTableInstance::GetDefault()
                        .GetDoubleTopic(rootTable + "/output/odom_scale")
                        .Publish()),
+      rootTable(rootTable),
       readyToOptimizePub(
           wpi::nt::NetworkTableInstance::GetDefault()
               .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
@@ -94,6 +95,28 @@ void DataPublisher::Update() {
     stdDevPub.Set(vec, time);
   }
   odomScalePub.Set(localizer->GetLatestOdomScale(), time);
+  for (const auto &[name, mount] : localizer->GetMountEstimates()) {
+    auto it = mountPubs.find(name);
+    if (it == mountPubs.end()) {
+      auto publish = [&](const char *topic) {
+        return wpi::nt::NetworkTableInstance::GetDefault()
+            .GetStructTopic<wpi::math::Transform3d>(rootTable + "/" + name +
+                                                    "/output/" + topic)
+            .Publish({.sendAll = true, .keepDuplicates = true});
+      };
+      it = mountPubs
+               .emplace(name, std::pair{publish("robotTcam_estimate"),
+                                        publish("robotTcam_correction")})
+               .first;
+    }
+    const auto &[configured, estimate] = mount;
+    auto toTransform = [](const Pose3 &p) {
+      const auto pose = GtsamToFrcPose3d(p);
+      return wpi::math::Transform3d{pose.Translation(), pose.Rotation()};
+    };
+    it->second.first.Set(toTransform(estimate), time);
+    it->second.second.Set(toTransform(configured.between(estimate)), time);
+  }
   {
     // The whole window is ~250 poses (~14 KB), so send it at most every
     // kTrajPeriodUs of robot time rather than with every pose: it would
