@@ -137,9 +137,10 @@ protected:
   // A new mount key, initialized to `initial` and stamped at timeUs
   Key NewMountKey(const gtsam::Pose3 &initial, uint64_t timeUs);
   // robot->camera for a frame from cameraName that reports robotTcam; starts
-  // or re-anchors the camera's mount chain as needed
+  // or re-anchors the camera's mount chain as needed, with priorNoise
   gtsam::Pose3_ MountFor(const std::string &cameraName,
-                         const gtsam::Pose3 &robotTcam);
+                         const gtsam::Pose3 &robotTcam,
+                         const gtsam::SharedNoiseModel &priorNoise);
   // Whether each robot state gets kPlanarNoise (config planarPrior)
   bool planarPrior;
   // Whether we've logged falling back to nearest-state snapping since Reset()

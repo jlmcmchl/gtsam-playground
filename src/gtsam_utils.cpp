@@ -67,3 +67,10 @@ wpi::math::Pose3d GtsamToFrcPose3d(gtsam::Pose3 pose) {
                                wpi::units::meter_t{pose.z()}},
       wpi::math::Rotation3d{pose.rotation().matrix()}};
 }
+
+gtsam::SharedNoiseModel MountPriorNoise(const std::array<double, 3> &rot,
+                                        const std::array<double, 3> &trans) {
+  return gtsam::noiseModel::Diagonal::Sigmas(
+      (gtsam::Vector6() << rot[0], rot[1], rot[2], trans[0], trans[1], trans[2])
+          .finished());
+}

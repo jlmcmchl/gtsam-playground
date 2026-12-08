@@ -26,6 +26,7 @@
 
 #include <array>
 #include <format>
+#include <numbers>
 #include <print>
 #include <string>
 #include <vector>
@@ -36,6 +37,13 @@ struct CameraConfig {
   std::string subtableName;
 
   double pixelNoise;
+
+  // Prior stdevs on the camera's estimated mount around its configured
+  // robotTcam: roll/pitch/yaw (rad) and x/y/z (m). Optional, default 1 deg /
+  // 1 cm per axis.
+  std::array<double, 3> mountRotNoise{
+      std::numbers::pi / 180, std::numbers::pi / 180, std::numbers::pi / 180};
+  std::array<double, 3> mountTransNoise{0.01, 0.01, 0.01};
 };
 
 struct LocalizerConfig {

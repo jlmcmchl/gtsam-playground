@@ -29,6 +29,7 @@
 #include <optional>
 
 #include "TagModel.h"
+#include "config.h"
 #include "gtsam/nonlinear/BayesTreeMarginalizationHelper.h"
 #include "gtsam/nonlinear/Expression.h"
 
@@ -42,15 +43,13 @@ constexpr int NUM_CORNERS = 4;
 // ponytail: fixed; make it config if a robot needs a longer vision delay.
 constexpr double kSmootherLagUs = 5e6;
 
-// Prior on each camera's mount around the configured robotTcam: 1 deg
-// roll/pitch/yaw, 1 cm per axis (Pose3 tangent is rotation first), the size
-// of the sim's mount error (SIM_NOISE=cam). Looser (1.5 deg / 1.5 cm) fixed
-// cam slightly better but let outlier frames drag the mounts.
-// ponytail: one sigma for every camera; make it per-camera config if a mount
-// is known to be better or worse than this.
-const auto kCameraMountPrior = noiseModel::Diagonal::Sigmas(
-    (Vector6() << Vector3::Constant(1.0 * M_PI / 180), Vector3::Constant(0.01))
-        .finished());
+// Default prior on each camera's mount around the configured robotTcam
+// (per-camera config mountRotNoise / mountTransNoise): 1 deg roll/pitch/yaw,
+// 1 cm per axis, the size of the sim's mount error (SIM_NOISE=cam). Looser
+// (1.5 deg / 1.5 cm) fixed cam slightly better but let outlier frames drag
+// the mounts.
+const auto kCameraMountPrior = MountPriorNoise(CameraConfig{}.mountRotNoise,
+                                               CameraConfig{}.mountTransNoise);
 // How far the cameras' summed translation correction may stray from zero
 const auto kCameraCommonShiftNoise = noiseModel::Isotropic::Sigma(3, 0.002);
 // A new mount key per camera each second, joined to the last one rigidly
@@ -421,7 +420,9 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
   }
 
   // After the cheirality check: a rejected frame mustn't start a mount chain
-  const Pose3_ robotTcamera_fac = MountFor(obs.cameraName, obs.robotTcamera);
+  const Pose3_ robotTcamera_fac =
+      MountFor(obs.cameraName, obs.robotTcamera,
+               obs.mountNoise ? obs.mountNoise : kCameraMountPrior);
 
   // Cauchy kernel: a corner far off its prediction (misread tag ID, glare on
   // a corner) gets almost no weight instead of pulling at full weight. k = 3
@@ -475,7 +476,8 @@ Key Localizer::NewMountKey(const Pose3 &initial, uint64_t timeUs) {
 }
 
 Pose3_ Localizer::MountFor(const std::string &cameraName,
-                           const Pose3 &robotTcam) {
+                           const Pose3 &robotTcam,
+                           const SharedNoiseModel &priorNoise) {
   const uint64_t nowUs = Symbol(currStateIdx).index();
   auto mount = cameraMounts.find(cameraName);
   if (mount != cameraMounts.end()) {
@@ -494,7 +496,7 @@ Pose3_ Localizer::MountFor(const std::string &cameraName,
   // New camera or changed robotTcam: a new chain with a prior around the
   // reported value. The old chain stops being extended and marginalizes out.
   const Key key = NewMountKey(robotTcam, nowUs);
-  graph.addPrior(key, robotTcam, kCameraMountPrior);
+  graph.addPrior(key, robotTcam, priorNoise);
   cameraMounts.insert_or_assign(cameraName,
                                 CameraMount{key, robotTcam, nowUs, nowUs});
   // Moving every camera the same way in the robot frame looks like a
