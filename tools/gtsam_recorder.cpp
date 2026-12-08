@@ -141,7 +141,11 @@ public:
     if (added) {
       const auto metadata =
           std::format(R"({{"properties":{},"source":"NT"}})", topic.properties);
-      it->second = {m_log.Start("NT:" + topic.name, topic.type_str, metadata),
+      // wpilog spells NT's int types int64, as ntcore's own logger does
+      const auto type = topic.type_str == "int"     ? "int64"
+                        : topic.type_str == "int[]" ? "int64[]"
+                                                    : topic.type_str;
+      it->second = {m_log.Start("NT:" + topic.name, type, metadata),
                     m_log.Start("NTarrival:" + topic.name, "int64")};
     }
     Append(m_log, it->second.first, v, v.time());
