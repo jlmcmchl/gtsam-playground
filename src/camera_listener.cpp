@@ -32,6 +32,7 @@
 #include <wpi/nt/NetworkTable.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 
+#include "TagModel.h"
 #include "gtsam_utils.h"
 #include <opencv2/calib3d.hpp>
 
@@ -75,7 +76,36 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                              .sendAll = false,
                              .keepDuplicates = false,
                          })),
-      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)) {}
+      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)),
+      seenTagsSub(wpi::nt::NetworkTableInstance::GetDefault()
+                      .GetStructArrayTopic<TagDetection>(
+                          rootTable +
+                          wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                          config.subtableName + "/input/tags")
+                      .Subscribe({},
+                                 {
+                                     .pollStorage = 100,
+                                     .sendAll = true,
+                                     .keepDuplicates = true,
+                                 })),
+      seenTagsPub(wpi::nt::NetworkTableInstance::GetDefault()
+                      .GetStructArrayTopic<wpi::math::Pose3d>(
+                          rootTable +
+                          wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                          config.subtableName + "/output/seen_tags")
+                      .Publish({
+                          .sendAll = true,
+                          .keepDuplicates = true,
+                      })),
+      cameraPosePub(wpi::nt::NetworkTableInstance::GetDefault()
+                        .GetStructTopic<wpi::math::Pose3d>(
+                            rootTable +
+                            wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                            config.subtableName + "/output/camera_pose")
+                        .Publish({
+                            .sendAll = true,
+                            .keepDuplicates = true,
+                        })) {}
 
 bool CameraListener::ReadyToOptimize() {
   // Log only the first time in a row, the runner calls this every loop
@@ -153,6 +183,22 @@ bool CameraListener::ReadyToOptimize() {
 }
 
 void CameraListener::DiscardQueued() { tagSub.ReadQueue(); }
+
+void CameraListener::PublishSeenTags() {
+  for (const auto &frame : seenTagsSub.ReadQueue()) {
+    // empty frames too, so the lines go away when the tags do
+    seenTagsPub.Set(TagModel::SeenTagPoses(frame.value), frame.time);
+  }
+}
+
+void CameraListener::PublishCameraPose(const wpi::math::Pose3d &worldTbody,
+                                       int64_t time) {
+  const auto robotTcam = robotTcamSub.GetAtomic();
+  if (robotTcam.time == 0) {
+    return;
+  }
+  cameraPosePub.Set(worldTbody.TransformBy(robotTcam.value), time);
+}
 
 std::vector<CameraVisionObservation> CameraListener::Update() {
   const auto tags = tagSub.ReadQueue();

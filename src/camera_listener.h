@@ -66,6 +66,18 @@ public:
    */
   void DiscardQueued();
 
+  /**
+   * Publish the layout poses of the tags in each new frame to
+   * output/seen_tags, stamped with the frame's time. Reads its own queue, so
+   * it shows every frame the camera sent, used by the localizer or not.
+   */
+  void PublishSeenTags();
+
+  /**
+   * Publish field->camera (worldTbody * robotTcam) to output/camera_pose
+   */
+  void PublishCameraPose(const wpi::math::Pose3d &worldTbody, int64_t time);
+
 private:
   size_t rejected = 0;
   // Whether we've already logged why this camera isn't ready, so the 10 ms
@@ -90,4 +102,9 @@ private:
   wpi::nt::DoubleArraySubscriber pinholeIntrinsicsSub;
 
   ::gtsam::noiseModel::Isotropic::shared_ptr measurementNoise;
+
+  // Second queue on input/tags, for output/seen_tags only
+  wpi::nt::StructArraySubscriber<TagDetection> seenTagsSub;
+  wpi::nt::StructArrayPublisher<wpi::math::Pose3d> seenTagsPub;
+  wpi::nt::StructPublisher<wpi::math::Pose3d> cameraPosePub;
 };

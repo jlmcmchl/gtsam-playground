@@ -161,6 +161,12 @@ Publishers
 | {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
 | {root}/output/had_issue         | boolean         | True if a tag observation was rejected this loop (unknown tag ID, or frame older than the smoother window) |
 | {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
+| {root}/{camera}/output/seen_tags   | struct:Pose3d[] | Layout poses of the tags in each frame the camera sent (input/tags), whether or not the localizer used it; empty when the frame has no tags. Stamped with the frame's timestamp. IDs not in the layout are left out |
+| {root}/{camera}/output/camera_pose | struct:Pose3d   | Field to camera pose (optimized_pose * robotTcam), sent with each optimized_pose |
+
+## Visualizing in AdvantageScope
+
+To see which tags each camera sees: in a 3D Field tab, add `{root}/output/optimized_pose` as a Robot, then drag each camera's `{root}/{camera}/output/seen_tags` onto it as a Vision Target child, picking one color per camera. Lines go from the robot to every tag in that camera's latest frame. `camera_pose` can be added as a Camera to see where each camera is mounted. The same works live, on logs from the recorder, and on nt-replay `--out` logs.
 
 # Notes
 
