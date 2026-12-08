@@ -26,6 +26,7 @@
 
 #include <wpi/nt/NetworkTableInstance.hpp>
 
+#include "config.h"
 #include "gtsam_utils.h"
 #include "localizer.h"
 
@@ -42,32 +43,36 @@ DataPublisher::DataPublisher(std::string rootTable,
                            .GetStructTopic<wpi::math::Pose3d>(
                                rootTable + "/output/optimized_pose")
                            .Publish({
+                               .periodic = kNtPeriodic,
                                .sendAll = true,
                                .keepDuplicates = true,
                            })),
       trajectoryHistoryPub(wpi::nt::NetworkTableInstance::GetDefault()
                                .GetStructArrayTopic<wpi::math::Pose3d>(
                                    rootTable + "/output/optimized_traj")
-                               .Publish()),
+                               .Publish({.periodic = kNtPeriodic})),
       stdDevPub(wpi::nt::NetworkTableInstance::GetDefault()
                     .GetDoubleArrayTopic(rootTable + "/output/pose_stddev")
                     .Publish({
+                        .periodic = kNtPeriodic,
                         .sendAll = true,
                         .keepDuplicates = true,
                     })),
       odomScalePub(wpi::nt::NetworkTableInstance::GetDefault()
                        .GetDoubleTopic(rootTable + "/output/odom_scale")
-                       .Publish()),
+                       .Publish({.periodic = kNtPeriodic})),
       readyToOptimizePub(
           wpi::nt::NetworkTableInstance::GetDefault()
               .GetBooleanTopic(rootTable + "/output/ready_to_optimize")
               .Publish({
+                  .periodic = kNtPeriodic,
                   .sendAll = true,
                   .keepDuplicates = true,
               })),
       hadIssuePub(wpi::nt::NetworkTableInstance::GetDefault()
                       .GetBooleanTopic(rootTable + "/output/had_issue")
                       .Publish({
+                          .periodic = kNtPeriodic,
                           .sendAll = true,
                           .keepDuplicates = true,
                       })) {}

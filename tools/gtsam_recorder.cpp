@@ -398,8 +398,13 @@ int main(int argc, char **argv) {
   }
   const std::vector<std::string_view> prefixes{prefixList.begin(),
                                                prefixList.end()};
+  // Same subscription period as gtsam-node's inputs (kNtPeriodic in
+  // src/config.h; the server batches what it sends us by it), so the
+  // NTarrival times we log match what the node sees
   wpi::nt::MultiSubscriber sub{
-      inst, prefixes, {.sendAll = true, .keepDuplicates = true}};
+      inst,
+      prefixes,
+      {.periodic = 0.001, .sendAll = true, .keepDuplicates = true}};
   wpi::nt::NetworkTableListenerPoller poller{inst};
   poller.AddListener(sub, wpi::nt::EventFlags::VALUE_ALL);
   poller.AddConnectionListener(false);
