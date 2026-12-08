@@ -268,6 +268,9 @@ int main(int argc, char **argv) {
 
   // Record everything under the root, inputs included, so stats.py can read it
   std::filesystem::path outPath{out};
+  // DataLogBackgroundWriter doesn't create it and loops recreating the file
+  std::filesystem::create_directories(
+      std::filesystem::absolute(outPath).parent_path());
   wpi::log::DataLogBackgroundWriter log{outPath.parent_path().string(),
                                         outPath.filename().string(), 0.25};
   const auto logger = inst.StartEntryDataLog(log, root, "NT:" + root);
