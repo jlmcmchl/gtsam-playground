@@ -166,7 +166,7 @@ Publishers
 
 ## Visualizing in AdvantageScope
 
-To see which tags each camera sees: in a 3D Field tab, add `{root}/output/optimized_pose` as a Robot, then drag each camera's `{root}/{camera}/output/seen_tags` onto it as a Vision Target child, picking one color per camera. Lines go from the robot to every tag in that camera's latest frame. `camera_pose` can be added as a Camera to see where each camera is mounted. The same works live, on logs from the recorder, and on nt-replay `--out` logs.
+Needs AdvantageScope 2027 beta 2 or later. In a 3D Field tab, add `{root}/output/optimized_pose` as a Robot. For each camera, add `{root}/{camera}/output/camera_pose` as a Camera, then drag that camera's `{root}/{camera}/output/seen_tags` onto it as a Vision Target child. Lines go from the camera to every tag in its latest frame; pick one color per camera. Right-click the field to look through any camera (set its FOV and aspect ratio on the Camera object). On older AdvantageScope, which has no Camera object, put `seen_tags` under the Robot instead. The same works live, on logs from the recorder, and on nt-replay `--out` logs.
 
 # Notes
 

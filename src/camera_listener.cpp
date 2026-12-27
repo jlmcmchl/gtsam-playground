@@ -85,6 +85,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                       .Subscribe({},
                                  {
                                      .pollStorage = 100,
+                                     .periodic = kNtPeriodic,
                                      .sendAll = true,
                                      .keepDuplicates = true,
                                  })),
@@ -94,6 +95,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                           wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                           config.subtableName + "/output/seen_tags")
                       .Publish({
+                          .periodic = kNtPeriodic,
                           .sendAll = true,
                           .keepDuplicates = true,
                       })),
@@ -103,6 +105,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                             wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
                             config.subtableName + "/output/camera_pose")
                         .Publish({
+                            .periodic = kNtPeriodic,
                             .sendAll = true,
                             .keepDuplicates = true,
                         })) {}
