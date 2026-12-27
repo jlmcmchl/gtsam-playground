@@ -516,6 +516,8 @@ TEST(LocalizerTest, RejectsTagBehindCamera) {
 TEST(TagModelTest, SeenTagPosesSkipsUnknownIds) {
   const auto field =
       wpi::fields::GetField(wpi::fields::FieldId::FRC_2025_REEFSCAPE_WELDED);
+  // The layout is global; don't depend on what earlier tests left there
+  TagModel::SetLayout(field.GetTags());
   const std::vector<TagDetection> frame{{10, {}}, {999, {}}, {7, {}}};
   const auto poses = TagModel::SeenTagPoses(frame);
   ASSERT_EQ(poses.size(), 2u);

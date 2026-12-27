@@ -152,21 +152,22 @@ Subscribers
 
 Publishers
 
-| Topic                           | Type            | Remark |
-|---------------------------------|-----------------|--------|
-| {root}/output/optimized_pose    | struct:Pose3d   | Field to robot pose at the latest odometry time |
-| {root}/output/optimized_traj    | struct:Pose3d[] | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
-| {root}/output/pose_stddev       | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
-| {root}/output/odom_scale        | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
-| {root}/output/ready_to_optimize | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
-| {root}/output/had_issue         | boolean         | True if an input was dropped this loop (non-finite prior, twist or tag corners; a tag with an unknown ID, older than the smoother window, or behind the camera at the current estimate) or the optimizer threw and the smoother restarted from the last published pose. Dropped inputs never reach the estimate, so this alone does not mean the published pose is bad; e.g. a stray tag whose ID the layout puts elsewhere sets it on every frame that sees the tag |
-| {root}/output/loop_time_ms      | double          | How long the last loop iteration took |
-| {root}/{camera}/output/seen_tags   | struct:Pose3d[] | Layout poses of the tags in each frame the camera sent (input/tags), whether or not the localizer used it; empty when the frame has no tags. Stamped with the frame's timestamp. IDs not in the layout are left out |
-| {root}/{camera}/output/camera_pose | struct:Pose3d   | Field to camera pose (optimized_pose * robotTcam), sent with each optimized_pose |
+| Topic                                     | Type            | Remark |
+|-------------------------------------------|-----------------|--------|
+| {root}/output/optimized_pose              | struct:Pose3d   | Field to robot pose at the latest odometry time |
+| {root}/output/optimized_traj              | struct:Pose3d[] | Every pose in the 5 s smoother window, oldest first; sent at most 5 Hz (robot time) |
+| {root}/output/pose_stddev                 | double[]        | Standard deviation of that pose. Order is [rx ry rz tx ty tz] |
+| {root}/output/odom_scale                  | double          | Estimated odometry translation scale (true travel / reported); ~1 when odometry is accurate. Learned only while driving with tags in view; held otherwise |
+| {root}/output/ready_to_optimize           | boolean         | True once a prior and odometry after it have arrived. A camera without intrinsics and robotTcam has its frames dropped without blocking this |
+| {root}/output/had_issue                   | boolean         | True if an input was dropped this loop (non-finite prior, twist or tag corners; a tag with an unknown ID, older than the smoother window, or behind the camera at the current estimate) or the optimizer threw and the smoother restarted from the last published pose. Dropped inputs never reach the estimate, so this alone does not mean the published pose is bad; e.g. a stray tag whose ID the layout puts elsewhere sets it on every frame that sees the tag |
+| {root}/output/loop_time_ms                | double          | How long the last loop iteration took |
+| {root}/{camera name}/output/seen_tags     | struct:Pose3d[] | Layout poses of the tags in each frame the camera sent (input/tags), except those in rejected_tags; empty from 0.25 s after the last frame that had tags. Stamped with the frame's timestamp. Poses come from the current tag_layout (2025 Reefscape until one is sent); IDs not in it are left out |
+| {root}/{camera name}/output/rejected_tags | struct:Pose3d[] | Layout poses of the tags the localizer refused because the layout puts them behind the camera: a stray tag or a misread ID. Same timing as seen_tags |
+| {root}/{camera name}/output/camera_pose   | struct:Pose3d   | Field to camera pose (optimized_pose * robotTcam), sent with each optimized_pose |
 
 ## Visualizing in AdvantageScope
 
-Needs AdvantageScope 2027 beta 2 or later. In a 3D Field tab, add `{root}/output/optimized_pose` as a Robot. For each camera, add `{root}/{camera}/output/camera_pose` as a Camera, then drag that camera's `{root}/{camera}/output/seen_tags` onto it as a Vision Target child. Lines go from the camera to every tag in its latest frame; pick one color per camera. Right-click the field to look through any camera (set its FOV and aspect ratio on the Camera object). On older AdvantageScope, which has no Camera object, put `seen_tags` under the Robot instead. The same works live, on logs from the recorder, and on nt-replay `--out` logs.
+Needs AdvantageScope 2027 beta 2 or later. In a 3D Field tab, add `{root}/output/optimized_pose` as a Robot. For each camera, add `{root}/{camera name}/output/camera_pose` as a Camera, then drag that camera's `{root}/{camera name}/output/seen_tags` onto it as a Vision Target child. Lines go from the camera to every tag in its latest frame; pick one color per camera. Add `rejected_tags` the same way, in red, to spot stray tags. No lines are drawn until the first `optimized_pose`, because `camera_pose` starts with it. Right-click the field to look through any camera (set its FOV and aspect ratio on the Camera object). On older AdvantageScope, which has no Camera object, put `seen_tags` under the Robot instead; the lines then start at the robot's origin, not the camera. The same works live, on logs from the recorder, and on nt-replay `--out` logs.
 
 # Notes
 

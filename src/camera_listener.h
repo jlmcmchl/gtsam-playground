@@ -28,8 +28,12 @@
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/linear/NoiseModel.h>
 
+#include <chrono>
+#include <deque>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -42,6 +46,9 @@
 #include "TagDetectionStruct.h"
 #include "config.h"
 #include "gtsam_utils.h"
+
+// Tags the localizer refused: {camera, frame time in us, tag ID}
+using RejectedTags = std::set<std::tuple<std::string, uint64_t, int>>;
 
 class CameraListener {
 public:
@@ -67,11 +74,19 @@ public:
   void DiscardQueued();
 
   /**
-   * Publish the layout poses of the tags in each new frame to
-   * output/seen_tags, stamped with the frame's time. Reads its own queue, so
-   * it shows every frame the camera sent, used by the localizer or not.
+   * Collect new frames for PublishSeenTags(). Call before Update(), so every
+   * frame collected here is also in the queue Update() reads.
    */
-  void PublishSeenTags();
+  void QueueSeenTags();
+
+  /**
+   * Publish the layout poses of the tags in each queued frame, stamped with
+   * the frame's time: those in rejectedTags to output/rejected_tags, the rest
+   * to output/seen_tags. Frames newer than processedUs wait for the localizer,
+   * but at most kSeenTagsTimeout. Once the camera has sent nothing for that
+   * long, publishes empty lists so viewers stop drawing the last tags.
+   */
+  void PublishSeenTags(uint64_t processedUs, const RejectedTags &rejectedTags);
 
   /**
    * Publish field->camera (worldTbody * robotTcam) to output/camera_pose
@@ -103,8 +118,21 @@ private:
 
   ::gtsam::noiseModel::Isotropic::shared_ptr measurementNoise;
 
-  // Second queue on input/tags, for output/seen_tags only
+  static constexpr std::chrono::milliseconds kSeenTagsTimeout{250};
+  struct SeenFrame {
+    int64_t time; // NT ns
+    std::chrono::steady_clock::time_point arrival;
+    std::vector<TagDetection> tags;
+  };
+  std::deque<SeenFrame> seenFrames;
+  // Newest frame, and whether empty lists must still follow it
+  int64_t lastSeenTime = 0;
+  std::chrono::steady_clock::time_point lastSeenArrival;
+  bool seenTagsShown = false;
+
+  // Second queue on input/tags, for output/seen_tags and rejected_tags only
   wpi::nt::StructArraySubscriber<TagDetection> seenTagsSub;
   wpi::nt::StructArrayPublisher<wpi::math::Pose3d> seenTagsPub;
+  wpi::nt::StructArrayPublisher<wpi::math::Pose3d> rejectedTagsPub;
   wpi::nt::StructPublisher<wpi::math::Pose3d> cameraPosePub;
 };

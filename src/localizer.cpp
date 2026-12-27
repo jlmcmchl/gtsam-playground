@@ -320,6 +320,7 @@ void Localizer::AddOdometry(OdometryObservation odom) {
 }
 
 bool Localizer::AddTagObservation(CameraVisionObservation obs) {
+  lastTagBehindCamera = false;
   const auto &isamTimestamps = smootherISAM2.timestamps();
   // scale keys (s) sort before states (x); the oldest state is the first x
   const auto oldestState = isamTimestamps.lower_bound(X(0));
@@ -413,6 +414,7 @@ bool Localizer::AddTagObservation(CameraVisionObservation obs) {
     if (worldTcamera.transformTo(worldPcorner).z() <= 0) {
       std::println("Tag {} at {} us is behind the camera - skipping", tagID,
                    timeUs);
+      lastTagBehindCamera = true;
       return false;
     }
   }

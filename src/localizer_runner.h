@@ -26,6 +26,7 @@
 
 #include <chrono>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <print>
 #include <thread>
@@ -82,6 +83,14 @@ public:
     bool readyToOptimize = true;
     bool hadIssue = false;
     bool newFactors = false;
+    RejectedTags rejectedTags;
+    auto addTag = [&](const CameraVisionObservation &obs) {
+      hadIssue |= !localizer->AddTagObservation(obs);
+      if (localizer->LastTagBehindCamera()) {
+        rejectedTags.emplace(obs.camera, obs.timeUs, obs.tagID);
+      }
+      newFactors = true;
+    };
 
     // don't need to wait on this because there's a hardcoded default in
     // TagModel
@@ -137,7 +146,7 @@ public:
     // odometry-only estimate. Its frames are dropped: without calibration
     // they can't be used, and by the time it arrives they'd be stale.
     for (auto &cam : cameraListeners) {
-      cam.PublishSeenTags();
+      cam.QueueSeenTags();
       if (!cam.ReadyToOptimize()) {
         cam.DiscardQueued();
         continue;
@@ -158,8 +167,7 @@ public:
             tooNewCameraObservations.push_back(it);
             continue;
           }
-          hadIssue |= !localizer->AddTagObservation(it);
-          newFactors = true;
+          addTag(it);
         }
       }
     }
@@ -169,13 +177,21 @@ public:
          it != tooNewCameraObservations.end();) {
       if (it->timeUs <= lastOdomTimestamp) {
         std::println("Processing a camera observation from the backlog");
-        hadIssue |= !localizer->AddTagObservation(*it);
-        newFactors = true;
+        addTag(*it);
         it = tooNewCameraObservations.erase(
             it); // erase() returns the next valid iterator
       } else {
         ++it; // Skip if still too new
       }
+    }
+
+    // Everything up to the last odometry has been through the localizer now.
+    // When not ready it checks nothing, so don't hold frames back.
+    for (auto &cam : cameraListeners) {
+      cam.PublishSeenTags(readyToOptimize
+                              ? lastOdomTimestamp
+                              : std::numeric_limits<uint64_t>::max(),
+                          rejectedTags);
     }
 
     dataPublisher.UpdateStatus(readyToOptimize, hadIssue);

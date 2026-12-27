@@ -27,6 +27,7 @@
 #include <gtsam/linear/NoiseModel.h>
 #include <gtsam/slam/expressions.h>
 
+#include <string>
 #include <vector>
 
 #include <wpi/math/geometry/Pose3d.hpp>
@@ -49,6 +50,8 @@ struct CameraVisionObservation {
   gtsam::Pose3 robotTcamera;
   // Pixel noise in camera
   gtsam::SharedNoiseModel cameraNoise;
+  // Subtable name of the camera, to report rejected tags per camera
+  std::string camera = {};
 };
 
 struct OdometryObservation {

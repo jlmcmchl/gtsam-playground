@@ -99,6 +99,16 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                           .sendAll = true,
                           .keepDuplicates = true,
                       })),
+      rejectedTagsPub(wpi::nt::NetworkTableInstance::GetDefault()
+                          .GetStructArrayTopic<wpi::math::Pose3d>(
+                              rootTable +
+                              wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                              config.subtableName + "/output/rejected_tags")
+                          .Publish({
+                              .periodic = kNtPeriodic,
+                              .sendAll = true,
+                              .keepDuplicates = true,
+                          })),
       cameraPosePub(wpi::nt::NetworkTableInstance::GetDefault()
                         .GetStructTopic<wpi::math::Pose3d>(
                             rootTable +
@@ -187,10 +197,45 @@ bool CameraListener::ReadyToOptimize() {
 
 void CameraListener::DiscardQueued() { tagSub.ReadQueue(); }
 
-void CameraListener::PublishSeenTags() {
-  for (const auto &frame : seenTagsSub.ReadQueue()) {
-    // empty frames too, so the lines go away when the tags do
-    seenTagsPub.Set(TagModel::SeenTagPoses(frame.value), frame.time);
+void CameraListener::QueueSeenTags() {
+  const auto now = std::chrono::steady_clock::now();
+  for (auto &frame : seenTagsSub.ReadQueue()) {
+    lastSeenTime = frame.time;
+    lastSeenArrival = now;
+    seenFrames.push_back({frame.time, now, std::move(frame.value)});
+  }
+}
+
+void CameraListener::PublishSeenTags(uint64_t processedUs,
+                                     const RejectedTags &rejectedTags) {
+  const auto now = std::chrono::steady_clock::now();
+  while (!seenFrames.empty()) {
+    const auto &frame = seenFrames.front();
+    const uint64_t timeUs = frame.time / 1000;
+    if (timeUs > processedUs && now - frame.arrival < kSeenTagsTimeout) {
+      break;
+    }
+    std::vector<TagDetection> seen, refused;
+    for (const auto &t : frame.tags) {
+      const bool bad = rejectedTags.contains(
+          {config.subtableName, timeUs, static_cast<int>(t.id)});
+      (bad ? refused : seen).push_back(t);
+    }
+    seenTagsPub.Set(TagModel::SeenTagPoses(seen), frame.time);
+    rejectedTagsPub.Set(TagModel::SeenTagPoses(refused), frame.time);
+    seenTagsShown = true;
+    seenFrames.pop_front();
+  }
+
+  // With no tag in view the robot may send nothing, and ReadQueue() skips
+  // empty struct arrays anyway, so only a timeout can tell the tags are gone
+  if (seenTagsShown && seenFrames.empty() &&
+      now - lastSeenArrival >= kSeenTagsTimeout) {
+    const int64_t time =
+        lastSeenTime + std::chrono::nanoseconds{kSeenTagsTimeout}.count();
+    seenTagsPub.Set({}, time);
+    rejectedTagsPub.Set({}, time);
+    seenTagsShown = false;
   }
 }
 
@@ -248,7 +293,7 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
 
       // NT timestamps are ns since WPILib 2027; the localizer keys on us
       ret.emplace_back(tarr.time / 1000, t.id, cornersForGtsam, *cameraK,
-                       *robotTcamera, measurementNoise);
+                       *robotTcamera, measurementNoise, config.subtableName);
     }
   }
 
