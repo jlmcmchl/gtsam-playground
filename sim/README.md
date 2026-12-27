@@ -57,7 +57,7 @@ over NT in real time, as the NT server, so a node on any machine (e.g. the copro
 same inputs with the same timing. It records everything under the root table, node outputs
 included, to a new wpilog.
 ```sh
-build/bin/nt-replay logs/run.wpilog --port 5810 --out out/run.wpilog   # [--root /gtsam_meme] [--speed 1] [--start-delay 1]
+build/bin/nt-replay logs/run.wpilog --port 5810 --out out/run.wpilog   # [--root /gtsam_meme] [--speed 1] [--start-delay 1] [--no-flush]
 GTSAM_NT_PORT=5810 build/bin/gtsam-node cfg.json   # cfg "ntServerURI": the replaying machine
 ```
 It waits for the first client, then sends every `<root>/**/input/*` value at its original arrival
@@ -69,3 +69,9 @@ right after that tick's odometry, so its arrival is the first `odom_twist` after
 no photon result to match are sent 80 ms after capture.
 A robot log from `gtsam-recorder` (see [tools/README.md](../tools/README.md)) has the measured
 arrival of every value, and those are used instead.
+
+The per-tick flush sends values to the node at once, whatever its NT subscription period.
+`--no-flush` only hands each tick's values to the server (`FlushLocal()`, as the rio's robot
+loop does), so they go out on each client's subscription period, like on the robot. Use it to
+measure NT delivery latency. ntcore sends to a client on a loopback address (127.x) at once
+anyway, so for that, run the node on another machine or connect it to this one's LAN address.

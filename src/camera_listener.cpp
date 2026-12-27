@@ -48,6 +48,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                  .Subscribe({},
                             {
                                 .pollStorage = 100,
+                                .periodic = kNtPeriodic,
                                 .sendAll = true,
                                 .keepDuplicates = true,
                             })),
@@ -59,6 +60,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                        .Subscribe({},
                                   {
                                       .pollStorage = 1,
+                                      .periodic = kNtPeriodic,
                                       .sendAll = false,
                                       .keepDuplicates = false,
                                   })),
@@ -70,6 +72,7 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
               .Subscribe({},
                          {
                              .pollStorage = 1,
+                             .periodic = kNtPeriodic,
                              .sendAll = false,
                              .keepDuplicates = false,
                          })),

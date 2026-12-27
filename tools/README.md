@@ -28,7 +28,9 @@ Each value gets two records:
 | `NTarrival:<topic>` | when it arrived on this machine | that stamp, in ns |
 
 `nt-replay` pairs them and sends each value at its measured arrival time. Without them it has
-to guess the arrival times, as it does for sim logs.
+to guess the arrival times, as it does for sim logs. The recorder subscribes with the same NT
+period as the node, so it gets values within that period (5 ms) of when the node does. Logs made before that change show
+the 100 ms batches of NT's default period, and a replay of one sends its inputs in those batches.
 
 The log also holds:
 - `recorder/server_time_offset`, every second: Rio NT time = local time + offset, in ns. It

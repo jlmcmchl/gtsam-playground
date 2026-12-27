@@ -59,6 +59,7 @@ OdomListener::OdomListener(LocalizerConfig config)
                   .Subscribe({},
                              {
                                  .pollStorage = 100,
+                                 .periodic = kNtPeriodic,
                                  .sendAll = true,
                                  .keepDuplicates = true,
                              })),

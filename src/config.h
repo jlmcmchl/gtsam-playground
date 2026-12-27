@@ -32,6 +32,20 @@
 
 #include <wpi/util/json.hpp>
 
+// NT period (s) for the node's subscriptions and publishers; ntcore's default
+// is 0.1 s.
+// - Inputs: the server (the rio) sends a client its values on that client's
+//   subscription period, so with the default they arrived in 100 ms batches:
+//   the node ran at ~10 Hz with up to 100 ms extra latency on odometry stamped
+//   every ~24 ms.
+// - Outputs: the node flushes after each update, but ntcore skips a flush
+//   while the previous send is still going out (or within 5 ms of it); the
+//   value then waits for the publisher's period.
+// ntcore rounds a period to 10 ms and clamps it to >= 5 ms, so 0.005 would
+// become 10 ms; anything under 5 ms gets the 5 ms floor. Loopback (127.x)
+// clients of a server get every value immediately regardless.
+inline constexpr double kNtPeriodic = 0.001;
+
 struct CameraConfig {
   std::string subtableName;
 

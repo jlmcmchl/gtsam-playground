@@ -90,6 +90,7 @@ int main(int argc, char **argv) {
   std::string in, out, root = "/gtsam_meme";
   unsigned int port = wpi::nt::NetworkTableInstance::DEFAULT_PORT;
   double speed = 1.0, startDelay = 1.0;
+  bool flush = true;
   std::vector<std::string_view> args(argv + 1, argv + argc);
   for (size_t i = 0; i < args.size(); ++i) {
     auto next = [&] {
@@ -105,6 +106,8 @@ int main(int argc, char **argv) {
       speed = std::stod(next());
     } else if (args[i] == "--start-delay") {
       startDelay = std::stod(next());
+    } else if (args[i] == "--no-flush") {
+      flush = false;
     } else {
       in = std::string{args[i]};
     }
@@ -112,7 +115,8 @@ int main(int argc, char **argv) {
   if (in.empty() || out.empty() || speed <= 0) {
     std::println(stderr,
                  "usage: nt-replay <in.wpilog> --port N --out <out.wpilog> "
-                 "[--root /gtsam_meme] [--speed 1.0] [--start-delay 1.0]");
+                 "[--root /gtsam_meme] [--speed 1.0] [--start-delay 1.0] "
+                 "[--no-flush]");
     return 2;
   }
 
@@ -264,6 +268,9 @@ int main(int argc, char **argv) {
 
   // Record everything under the root, inputs included, so stats.py can read it
   std::filesystem::path outPath{out};
+  // DataLogBackgroundWriter doesn't create it and loops recreating the file
+  std::filesystem::create_directories(
+      std::filesystem::absolute(outPath).parent_path());
   wpi::log::DataLogBackgroundWriter log{outPath.parent_path().string(),
                                         outPath.filename().string(), 0.25};
   const auto logger = inst.StartEntryDataLog(log, root, "NT:" + root);
@@ -295,7 +302,13 @@ int main(int argc, char **argv) {
       const int64_t stamp = nt0 + static_cast<int64_t>((r.stamp - t0) / speed);
       pubs[r.entry].Set(MakeValue(entries[r.entry].type, r.data, stamp));
     }
-    inst.Flush(); // the sim flushed once per tick
+    if (flush) {
+      inst.Flush(); // the sim flushed once per tick
+    } else {
+      // Like the rio's robot loop: hand values to the server every tick, but
+      // let it send them on each client's subscription period
+      inst.FlushLocal();
+    }
   }
   std::println("replay done; collecting outputs for 1 s");
   std::this_thread::sleep_for(std::chrono::seconds{1});

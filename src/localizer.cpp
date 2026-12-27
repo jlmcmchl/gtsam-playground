@@ -197,6 +197,19 @@ const auto kPlanarNoise = noiseModel::Diagonal::Sigmas(
 Localizer::Localizer(bool planarPrior) : planarPrior(planarPrior) {
   IncrementalFixedLagSmootherParams parameters;
   parameters.isam2.findUnusedFactorSlots = true;
+  // Look for variables to relinearize from the root down, stopping at
+  // cliques that don't need it. The chain's root is the newest state, so an
+  // old state past relinearizeThreshold no longer relinearizes, and
+  // re-eliminates, the whole ~5 s window: on the robot that was a spike of up
+  // to ~48 ms every 10th update (relinearizeSkip was 10), vs ~3 ms for a
+  // normal one.
+  parameters.isam2.enablePartialRelinearizationCheck = true;
+  // With the partial check, check every update: it's cheap now, and checking
+  // only every 10th put the live pose ~2x further (p95) from a reference that
+  // fully relinearizes every update, on a robot log. Every update now takes
+  // TimeOrderedSmoother's full-group path (mayRelinearize); that's included
+  // in the ~0.1 ms it added to p50 on the RUBIK Pi.
+  parameters.isam2.relinearizeSkip = 1;
   // Unused: TimeOrderedSmoother sets the whole ordering itself.
   parameters.newestKeysLast = false;
   parameters.isam2.print();

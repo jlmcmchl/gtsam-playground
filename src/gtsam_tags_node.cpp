@@ -100,17 +100,19 @@ int main(int argc, char **argv) {
   inst.StartClient("gtsam-meme");
   auto loopTimeMeasuredPub =
       inst.GetDoubleTopic(config.rootTableName + "/output/loop_time_ms")
-          .Publish({.sendAll = true});
+          .Publish({.periodic = kNtPeriodic, .sendAll = true});
   LocalizerRunner runner(config);
 
   // Wake when any input under the root table changes instead of polling on a
   // fixed period. Remote-only, so our own output publishes don't wake us.
   // keepDuplicates: a stationary robot sends identical zero twists, which
-  // must still wake the loop.
+  // must still wake the loop. periodic: see kNtPeriodic.
   const std::string inputPrefix = config.rootTableName + "/";
   const std::string_view prefixes[] = {inputPrefix};
   wpi::nt::MultiSubscriber inputSub{
-      inst, prefixes, {.sendAll = true, .keepDuplicates = true}};
+      inst,
+      prefixes,
+      {.periodic = kNtPeriodic, .sendAll = true, .keepDuplicates = true}};
   wpi::nt::NetworkTableListenerPoller poller{inst};
   poller.AddListener(inputSub, wpi::nt::EventFlags::VALUE_REMOTE);
 
