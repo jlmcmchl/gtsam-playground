@@ -50,9 +50,9 @@ public:
   DataPublisher(std::string rootTable, std::shared_ptr<Localizer> localizer);
 
   /**
-   * Publish new data to NT
+   * Publish new data to NT; returns the NT timestamp it used
    */
-  void Update();
+  int64_t Update();
 
   void UpdateStatus(bool readyToOptimize, bool hadIssue);
 

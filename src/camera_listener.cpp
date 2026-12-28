@@ -32,6 +32,7 @@
 #include <wpi/nt/NetworkTable.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 
+#include "TagModel.h"
 #include "gtsam_utils.h"
 #include <opencv2/calib3d.hpp>
 
@@ -75,7 +76,49 @@ CameraListener::CameraListener(std::string rootTable, CameraConfig config)
                              .sendAll = false,
                              .keepDuplicates = false,
                          })),
-      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)) {}
+      measurementNoise(noiseModel::Isotropic::Sigma(2, config.pixelNoise)),
+      seenTagsSub(wpi::nt::NetworkTableInstance::GetDefault()
+                      .GetStructArrayTopic<TagDetection>(
+                          rootTable +
+                          wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                          config.subtableName + "/input/tags")
+                      .Subscribe({},
+                                 {
+                                     .pollStorage = 100,
+                                     .periodic = kNtPeriodic,
+                                     .sendAll = true,
+                                     .keepDuplicates = true,
+                                 })),
+      seenTagsPub(wpi::nt::NetworkTableInstance::GetDefault()
+                      .GetStructArrayTopic<wpi::math::Pose3d>(
+                          rootTable +
+                          wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                          config.subtableName + "/output/seen_tags")
+                      .Publish({
+                          .periodic = kNtPeriodic,
+                          .sendAll = true,
+                          .keepDuplicates = true,
+                      })),
+      rejectedTagsPub(wpi::nt::NetworkTableInstance::GetDefault()
+                          .GetStructArrayTopic<wpi::math::Pose3d>(
+                              rootTable +
+                              wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                              config.subtableName + "/output/rejected_tags")
+                          .Publish({
+                              .periodic = kNtPeriodic,
+                              .sendAll = true,
+                              .keepDuplicates = true,
+                          })),
+      cameraPosePub(wpi::nt::NetworkTableInstance::GetDefault()
+                        .GetStructTopic<wpi::math::Pose3d>(
+                            rootTable +
+                            wpi::nt::NetworkTable::PATH_SEPARATOR_CHAR +
+                            config.subtableName + "/output/camera_pose")
+                        .Publish({
+                            .periodic = kNtPeriodic,
+                            .sendAll = true,
+                            .keepDuplicates = true,
+                        })) {}
 
 bool CameraListener::ReadyToOptimize() {
   // Log only the first time in a row, the runner calls this every loop
@@ -154,6 +197,64 @@ bool CameraListener::ReadyToOptimize() {
 
 void CameraListener::DiscardQueued() { tagSub.ReadQueue(); }
 
+void CameraListener::QueueSeenTags() {
+  const auto now = std::chrono::steady_clock::now();
+  for (auto &frame : seenTagsSub.ReadQueue()) {
+    lastSeenTime = frame.time;
+    lastSeenArrival = now;
+    seenFrames.push_back({frame.time, now, std::move(frame.value)});
+  }
+}
+
+void CameraListener::PublishSeenTags(uint64_t processedUs,
+                                     const RejectedTags &rejectedTags) {
+  const auto now = std::chrono::steady_clock::now();
+  while (!seenFrames.empty()) {
+    const auto &frame = seenFrames.front();
+    const uint64_t timeUs = frame.time / 1000;
+    if (timeUs > processedUs && now - frame.arrival < kSeenTagsMaxWait) {
+      break;
+    }
+    std::vector<TagDetection> seen, refused;
+    for (const auto &t : frame.tags) {
+      const bool bad = rejectedTags.contains(
+          {config.subtableName, timeUs, static_cast<int>(t.id)});
+      (bad ? refused : seen).push_back(t);
+    }
+    // A frame delivered late can be older than the clear that beat it here;
+    // stamp it 1 us (wpilog's resolution) after, or the clear would hide it
+    int64_t time = frame.time;
+    if (time <= lastClearTime) {
+      time = lastClearTime += 1000;
+    }
+    seenTagsPub.Set(TagModel::SeenTagPoses(seen), time);
+    rejectedTagsPub.Set(TagModel::SeenTagPoses(refused), time);
+    seenTagsShown = true;
+    seenFrames.pop_front();
+  }
+
+  // With no tag in view the robot may send nothing, and ReadQueue() skips
+  // empty struct arrays anyway, so only a timeout can tell the tags are gone
+  if (seenTagsShown && seenFrames.empty() &&
+      now - lastSeenArrival >= kSeenTagsClear) {
+    lastClearTime = std::max(
+        lastClearTime + 1000,
+        lastSeenTime + std::chrono::nanoseconds{kSeenTagsClear}.count());
+    seenTagsPub.Set({}, lastClearTime);
+    rejectedTagsPub.Set({}, lastClearTime);
+    seenTagsShown = false;
+  }
+}
+
+void CameraListener::PublishCameraPose(const wpi::math::Pose3d &worldTbody,
+                                       int64_t time) {
+  const auto robotTcam = robotTcamSub.GetAtomic();
+  if (robotTcam.time == 0) {
+    return;
+  }
+  cameraPosePub.Set(worldTbody.TransformBy(robotTcam.value), time);
+}
+
 std::vector<CameraVisionObservation> CameraListener::Update() {
   const auto tags = tagSub.ReadQueue();
 
@@ -199,7 +300,7 @@ std::vector<CameraVisionObservation> CameraListener::Update() {
 
       // NT timestamps are ns since WPILib 2027; the localizer keys on us
       ret.emplace_back(tarr.time / 1000, t.id, cornersForGtsam, *cameraK,
-                       *robotTcamera, measurementNoise);
+                       *robotTcamera, measurementNoise, config.subtableName);
     }
   }
 

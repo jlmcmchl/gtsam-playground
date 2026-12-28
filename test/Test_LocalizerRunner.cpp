@@ -36,9 +36,15 @@
 #include <wpi/math/geometry/struct/Twist3dStruct.hpp>
 #include <wpi/nt/BooleanTopic.hpp>
 #include <wpi/nt/DoubleArrayTopic.hpp>
+#include <wpi/nt/GenericEntry.hpp>
 #include <wpi/nt/NetworkTableInstance.hpp>
 #include <wpi/nt/StructArrayTopic.hpp>
 #include <wpi/nt/StructTopic.hpp>
+
+#include <chrono>
+#include <thread>
+
+#include <wpi/fields/fields.hpp>
 
 #include "localizer_runner.h"
 
@@ -287,4 +293,100 @@ TEST(LocalizerRunnerTest, PlanarPriorFollowsConfig) {
     else
       EXPECT_NEAR(z, 0.5, 0.05) << z;
   }
+}
+
+// A tag the layout puts behind the camera goes to rejected_tags, not
+// seen_tags; frames wait for the localizer; and both lists empty out once the
+// camera goes quiet.
+TEST(LocalizerRunnerTest, SplitsRejectedTagsAndClearsStaleOnes) {
+  auto inst = wpi::nt::NetworkTableInstance::GetDefault();
+  const std::string root = "/runner_seen_tags_test";
+  const auto field =
+      wpi::fields::GetField(wpi::fields::FieldId::FRC_2025_REEFSCAPE_WELDED);
+  TagModel::SetLayout(field.GetTags());
+
+  // Robot 2 m in front of tag 10, facing it, camera at the tag's height
+  const auto tag = *field.GetTagPose(10);
+  const auto camPose = tag.TransformBy(
+      {{2_m, 0_m, 0_m}, wpi::math::Rotation3d{0_rad, 0_rad, 180_deg}});
+  int behind = -1;
+  for (const auto &t : field.GetTags()) {
+    if (wpi::math::Pose3d{t.pose}.RelativeTo(camPose).X() < -1_m)
+      behind = t.ID;
+  }
+  ASSERT_NE(behind, -1);
+
+  LocalizerConfig config;
+  config.rootTableName = root;
+  config.rotNoise = {0.01, 0.01, 0.01};
+  config.transNoise = {0.01, 0.01, 0.01};
+  config.cameras = {{"cam", 1.0}};
+  LocalizerRunner runner(config);
+
+  auto seen = inst.GetStructArrayTopic<wpi::math::Pose3d>(
+                      root + "/cam/output/seen_tags")
+                  .Subscribe({});
+  auto seenRaw =
+      inst.GetTopic(root + "/cam/output/seen_tags").GenericSubscribe();
+  auto rejected = inst.GetStructArrayTopic<wpi::math::Pose3d>(
+                          root + "/cam/output/rejected_tags")
+                      .Subscribe({});
+  auto intrinsics =
+      inst.GetDoubleArrayTopic(root + "/cam/input/cam_intrinsics").Publish();
+  auto robotTcam =
+      inst.GetStructTopic<wpi::math::Transform3d>(root + "/cam/input/robotTcam")
+          .Publish();
+  auto prior =
+      inst.GetStructTopic<wpi::math::Pose3d>(root + "/input/pose_initial_guess")
+          .Publish();
+  auto odom =
+      inst.GetStructTopic<wpi::math::Twist3d>(root + "/input/odom_twist")
+          .Publish({.keepDuplicates = true});
+  auto tags = inst.GetStructArrayTopic<TagDetection>(root + "/cam/input/tags")
+                  .Publish({.keepDuplicates = true});
+
+  intrinsics.Set(
+      std::vector<double>{700, 700, 480, 360, 0, 0, 0, 0, 0, 0, 0, 0});
+  robotTcam.Set({{0_m, 0_m, camPose.Z()}, {}});
+  prior.Set(
+      wpi::math::Pose3d{camPose.X(), camPose.Y(), 0_m, camPose.Rotation()},
+      1'000'000'000);
+  odom.Set({}, 1'020'000'000);
+  runner.Update();
+  odom.Set({}, 1'040'000'000);
+  runner.Update();
+
+  const std::vector<std::pair<double, double>> corners{
+      {451, 389}, {509, 389}, {509, 331}, {451, 331}};
+  tags.Set(std::vector<TagDetection>{{10, corners}, {behind, corners}},
+           1'050'000'000);
+  // Newer than the odometry, so the localizer hasn't judged it yet
+  runner.Update();
+  EXPECT_EQ(seen.GetAtomic().time, 0);
+
+  odom.Set({}, 1'060'000'000);
+  runner.Update();
+  ASSERT_EQ(seen.Get().size(), 1u);
+  EXPECT_LT(seen.Get()[0].Translation().Distance(tag.Translation()).value(),
+            1e-9);
+  ASSERT_EQ(rejected.Get().size(), 1u);
+  EXPECT_LT(rejected.Get()[0]
+                .Translation()
+                .Distance(field.GetTagPose(behind)->Translation())
+                .value(),
+            1e-9);
+
+  std::this_thread::sleep_for(std::chrono::milliseconds{150});
+  runner.Update();
+  EXPECT_TRUE(seen.Get().empty());
+  EXPECT_TRUE(rejected.Get().empty());
+  // Generic: a struct array subscriber reports time 0 for an empty value
+  EXPECT_EQ(seenRaw.Get().time(), 1'170'000'000);
+
+  // A late frame stamped before that clear still shows, just after it
+  tags.Set(std::vector<TagDetection>{{10, corners}}, 1'080'000'000);
+  odom.Set({}, 1'090'000'000);
+  runner.Update();
+  EXPECT_EQ(seen.Get().size(), 1u);
+  EXPECT_EQ(seenRaw.Get().time(), 1'170'001'000);
 }

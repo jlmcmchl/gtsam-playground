@@ -274,8 +274,11 @@ int main(int argc, char **argv) {
   wpi::log::DataLogBackgroundWriter log{outPath.parent_path().string(),
                                         outPath.filename().string(), 0.25};
   const auto logger = inst.StartEntryDataLog(log, root, "NT:" + root);
+  // Without the schemas, AdvantageScope etc. can't decode the struct topics
+  const auto schemaLogger =
+      inst.StartEntryDataLog(log, "/.schema/", "NT:/.schema/");
   // The server only pulls client values (the node's outputs) it subscribes to
-  const std::string_view prefixes[] = {root};
+  const std::string_view prefixes[] = {root, "/.schema/"};
   wpi::nt::MultiSubscriber outputSub{inst, prefixes, {.sendAll = true}};
   // ponytail: no persistent topics here; the file just keeps ntcore out of cwd
   inst.StartServer(out + ".nt.json", "", "", port);
@@ -313,6 +316,7 @@ int main(int argc, char **argv) {
   std::println("replay done; collecting outputs for 1 s");
   std::this_thread::sleep_for(std::chrono::seconds{1});
   wpi::nt::NetworkTableInstance::StopEntryDataLog(logger);
+  wpi::nt::NetworkTableInstance::StopEntryDataLog(schemaLogger);
   log.Stop();
   wpi::nt::NetworkTableInstance::Destroy(inst);
   return 0;

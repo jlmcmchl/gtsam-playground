@@ -75,6 +75,10 @@ public:
 
   bool AddTagObservation(CameraVisionObservation tagDetection);
 
+  // Whether the last AddTagObservation() was refused because the layout puts
+  // the tag behind the camera (stray tag or misread ID)
+  bool LastTagBehindCamera() const { return lastTagBehindCamera; }
+
   void Optimize();
 
   inline void Print(const std::string_view prefix = "") {
@@ -116,6 +120,7 @@ protected:
   bool planarPrior;
   // Whether we've logged falling back to nearest-state snapping since Reset()
   bool warnedSnapping = false;
+  bool lastTagBehindCamera = false;
 
   // ISAM-backed fixed-lag smoother. Will marginalize out states older then a
   // given lag.
