@@ -376,10 +376,17 @@ TEST(LocalizerRunnerTest, SplitsRejectedTagsAndClearsStaleOnes) {
                 .value(),
             1e-9);
 
-  std::this_thread::sleep_for(std::chrono::milliseconds{300});
+  std::this_thread::sleep_for(std::chrono::milliseconds{150});
   runner.Update();
   EXPECT_TRUE(seen.Get().empty());
   EXPECT_TRUE(rejected.Get().empty());
   // Generic: a struct array subscriber reports time 0 for an empty value
-  EXPECT_EQ(seenRaw.Get().time(), 1'300'000'000);
+  EXPECT_EQ(seenRaw.Get().time(), 1'170'000'000);
+
+  // A late frame stamped before that clear still shows, just after it
+  tags.Set(std::vector<TagDetection>{{10, corners}}, 1'080'000'000);
+  odom.Set({}, 1'090'000'000);
+  runner.Update();
+  EXPECT_EQ(seen.Get().size(), 1u);
+  EXPECT_EQ(seenRaw.Get().time(), 1'170'001'000);
 }

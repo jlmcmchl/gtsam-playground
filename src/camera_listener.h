@@ -83,8 +83,9 @@ public:
    * Publish the layout poses of the tags in each queued frame, stamped with
    * the frame's time: those in rejectedTags to output/rejected_tags, the rest
    * to output/seen_tags. Frames newer than processedUs wait for the localizer,
-   * but at most kSeenTagsTimeout. Once the camera has sent nothing for that
-   * long, publishes empty lists so viewers stop drawing the last tags.
+   * but at most kSeenTagsMaxWait. Once the camera has sent nothing for
+   * kSeenTagsClear, publishes empty lists so viewers stop drawing the last
+   * tags.
    */
   void PublishSeenTags(uint64_t processedUs, const RejectedTags &rejectedTags);
 
@@ -118,7 +119,11 @@ private:
 
   ::gtsam::noiseModel::Isotropic::shared_ptr measurementNoise;
 
-  static constexpr std::chrono::milliseconds kSeenTagsTimeout{250};
+  // Longest a frame waits for the localizer to judge its tags
+  static constexpr std::chrono::milliseconds kSeenTagsMaxWait{250};
+  // How long after a camera's last frame its tags are cleared. Just over NT's
+  // default 100 ms period, so frames sent in batches of that don't flicker
+  static constexpr std::chrono::milliseconds kSeenTagsClear{120};
   struct SeenFrame {
     int64_t time; // NT ns
     std::chrono::steady_clock::time_point arrival;
@@ -129,6 +134,8 @@ private:
   int64_t lastSeenTime = 0;
   std::chrono::steady_clock::time_point lastSeenArrival;
   bool seenTagsShown = false;
+  // Stamp of the last empty lists
+  int64_t lastClearTime = 0;
 
   // Second queue on input/tags, for output/seen_tags and rejected_tags only
   wpi::nt::StructArraySubscriber<TagDetection> seenTagsSub;

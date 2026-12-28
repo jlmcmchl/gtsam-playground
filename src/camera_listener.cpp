@@ -212,7 +212,7 @@ void CameraListener::PublishSeenTags(uint64_t processedUs,
   while (!seenFrames.empty()) {
     const auto &frame = seenFrames.front();
     const uint64_t timeUs = frame.time / 1000;
-    if (timeUs > processedUs && now - frame.arrival < kSeenTagsTimeout) {
+    if (timeUs > processedUs && now - frame.arrival < kSeenTagsMaxWait) {
       break;
     }
     std::vector<TagDetection> seen, refused;
@@ -221,8 +221,14 @@ void CameraListener::PublishSeenTags(uint64_t processedUs,
           {config.subtableName, timeUs, static_cast<int>(t.id)});
       (bad ? refused : seen).push_back(t);
     }
-    seenTagsPub.Set(TagModel::SeenTagPoses(seen), frame.time);
-    rejectedTagsPub.Set(TagModel::SeenTagPoses(refused), frame.time);
+    // A frame delivered late can be older than the clear that beat it here;
+    // stamp it 1 us (wpilog's resolution) after, or the clear would hide it
+    int64_t time = frame.time;
+    if (time <= lastClearTime) {
+      time = lastClearTime += 1000;
+    }
+    seenTagsPub.Set(TagModel::SeenTagPoses(seen), time);
+    rejectedTagsPub.Set(TagModel::SeenTagPoses(refused), time);
     seenTagsShown = true;
     seenFrames.pop_front();
   }
@@ -230,11 +236,12 @@ void CameraListener::PublishSeenTags(uint64_t processedUs,
   // With no tag in view the robot may send nothing, and ReadQueue() skips
   // empty struct arrays anyway, so only a timeout can tell the tags are gone
   if (seenTagsShown && seenFrames.empty() &&
-      now - lastSeenArrival >= kSeenTagsTimeout) {
-    const int64_t time =
-        lastSeenTime + std::chrono::nanoseconds{kSeenTagsTimeout}.count();
-    seenTagsPub.Set({}, time);
-    rejectedTagsPub.Set({}, time);
+      now - lastSeenArrival >= kSeenTagsClear) {
+    lastClearTime = std::max(
+        lastClearTime + 1000,
+        lastSeenTime + std::chrono::nanoseconds{kSeenTagsClear}.count());
+    seenTagsPub.Set({}, lastClearTime);
+    rejectedTagsPub.Set({}, lastClearTime);
     seenTagsShown = false;
   }
 }
